@@ -1,3 +1,5 @@
+//! The recipe grammar, its syntax tree, and the built-in recipes (internals).
+
 pub mod ast;
 pub mod catalogue;
 pub mod compiler;

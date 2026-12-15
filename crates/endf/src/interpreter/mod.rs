@@ -1,3 +1,5 @@
+//! The recipe interpreter that parses and writes sections (internals).
+
 pub mod control_flow;
 pub mod engine;
 pub mod expressions;

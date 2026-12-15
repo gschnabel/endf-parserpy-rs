@@ -234,18 +234,19 @@ fn make_container(parse_opts: &ParseOpts) -> EndfValue {
 /// For Dict: inserts with EndfKey::Int(idx). For List: grows the list to
 /// accommodate `idx` (used as a direct positional index, no offset) and
 /// sets `list[idx] = Some(value)`.
-fn insert_indexed(container: &mut EndfValue, idx: i64, value: EndfValue) {
+fn insert_indexed(container: &mut EndfValue, idx: i64, value: EndfValue) -> EndfResult<()> {
     match container {
         EndfValue::Dict(ref mut d) => {
             d.insert(EndfKey::Int(idx), value);
         }
         EndfValue::List(ref mut l) => {
-            let uidx = idx as usize;
+            let uidx = endf::value::list_position(idx)?;
             while l.len() <= uidx { l.push(None); }
             l[uidx] = Some(value);
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// Check if an indexed container has a value at `idx`. Auto-detects.
@@ -1226,7 +1227,7 @@ impl CodeGen {
             ));
             self.indent += 1;
             self.line(&format!(
-                "insert_indexed(_scope, {} as i64, make_container(parse_opts));",
+                "insert_indexed(_scope, {} as i64, make_container(parse_opts))?;",
                 idx
             ));
             self.indent -= 1;
@@ -1240,7 +1241,7 @@ impl CodeGen {
 
         let last_idx = self.expr_to_rust(indices.last().unwrap());
         self.line(&format!(
-            "insert_indexed(_scope, {} as i64, {});",
+            "insert_indexed(_scope, {} as i64, {})?;",
             last_idx, val_expr
         ));
         self.indent -= 1;
@@ -1274,7 +1275,7 @@ impl CodeGen {
         for (_depth, idx_expr) in indices[..indices.len() - 1].iter().enumerate() {
             let idx = self.expr_to_rust(idx_expr);
             self.line(&format!(
-                "if !contains_indexed(_scope, {} as i64) {{ insert_indexed(_scope, {} as i64, make_container(parse_opts)); }}",
+                "if !contains_indexed(_scope, {} as i64) {{ insert_indexed(_scope, {} as i64, make_container(parse_opts))?; }}",
                 idx, idx
             ));
             self.line(&format!(
@@ -1285,7 +1286,7 @@ impl CodeGen {
 
         let last_idx = self.expr_to_rust(indices.last().unwrap());
         self.line(&format!(
-            "insert_indexed(_scope, {} as i64, {});",
+            "insert_indexed(_scope, {} as i64, {})?;",
             last_idx, val_expr
         ));
         self.indent -= 1;
@@ -1339,8 +1340,8 @@ impl CodeGen {
         self.blank();
 
         // Read body with originals
-        self.line("let _nr = cont.n1 as usize;");
-        self.line("let _np = cont.n2 as usize;");
+        self.line("let _nr = records::read_count(cont.n1, \"N1\")?;");
+        self.line("let _np = records::read_count(cont.n2, \"N2\")?;");
         self.line("let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();");
         self.line("let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;");
         self.line("ofs += _body_consumed;");
@@ -1402,7 +1403,7 @@ impl CodeGen {
         self.line("let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;");
         self.line("let _cont_origs = extract_cont_originals(_line_ref, read_opts);");
         self.line("ofs += 1;");
-        self.line("let _nr = cont.n1 as usize;");
+        self.line("let _nr = records::read_count(cont.n1, \"N1\")?;");
         self.line("let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();");
         self.line("let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;");
         self.line("ofs += _body_end;");
@@ -1459,7 +1460,7 @@ impl CodeGen {
         self.line("let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;");
         self.line("let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);");
         self.line("ofs += 1;");
-        self.line("let _npl = cont.n1 as usize;");
+        self.line("let _npl = records::read_count(cont.n1, \"N1\")?;");
         self.line("let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();");
         self.line("let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };");
         self.line("ofs += _body_end;");
@@ -2154,7 +2155,7 @@ impl CodeGen {
                 let width = ph.width.unwrap_or(66);
                 if let Some(ref v) = ph.var {
                     let text_expr = format!(
-                        "EndfValue::Str(text_rec.text[{}..{}.min(text_rec.text.len())].to_string())",
+                        "EndfValue::Str(records::columns(&text_rec.text, {}, {}).to_string())",
                         pos, pos + width
                     );
                     if v.indices.is_empty() {
@@ -2884,8 +2885,7 @@ impl WriteCodeGen {
             }
         }
 
-        self.line("while _text.len() < 66 { _text.push(' '); }");
-        self.line("if _text.len() > 66 { _text.truncate(66); }");
+        self.line("let _text = records::fit_width(&_text, 66);");
         self.line("lines.push(write_text(&TextRecord { text: _text }, &ctrl, write_opts));");
         self.indent -= 1;
         self.line("}");

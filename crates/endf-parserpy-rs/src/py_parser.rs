@@ -94,14 +94,14 @@ impl EndfParser {
         Ok(Self { inner })
     }
 
-    fn parse(&self, py: Python<'_>, input: &str) -> PyResult<PyObject> {
+    fn parse(&self, py: Python<'_>, input: &str) -> PyResult<Py<PyAny>> {
         let data = self.inner.parse(input).map_err(|e| {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string())
         })?;
         endf_value_to_py(py, &data)
     }
 
-    fn parsefile(&self, py: Python<'_>, filename: &str) -> PyResult<PyObject> {
+    fn parsefile(&self, py: Python<'_>, filename: &str) -> PyResult<Py<PyAny>> {
         let data = self.inner.parse_file(Path::new(filename)).map_err(|e| {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string())
         })?;

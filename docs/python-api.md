@@ -5,7 +5,7 @@ reading, writing, and modification of ENDF-6 nuclear data files via PyO3.
 
 ## Installation
 
-Requires Rust >= 1.83 and [maturin](https://www.maturin.rs/).
+Requires Rust >= 1.85 and [maturin](https://www.maturin.rs/).
 If using `rustup` alongside a virtual environment, source the cargo
 environment after activating the venv so that the rustup toolchain
 takes precedence:
@@ -91,9 +91,9 @@ defaults match the Python `endf-parserpy` package conventions.
 
 | Keyword | Type | Default | Description |
 |---------|------|---------|-------------|
-| `abuse_signpos` | `bool` | `True` | Use sign position for extra precision on positive numbers. |
-| `skip_intzero` | `bool` | `True` | Omit leading zero: `0.12` → `.12`. |
-| `prefer_noexp` | `bool` | `True` | Prefer fixed-point when equally precise. |
+| `abuse_signpos` | `bool` | `False` | Use sign position for extra precision on positive numbers. |
+| `skip_intzero` | `bool` | `False` | Omit leading zero: `0.12` → `.12`. Only has an effect together with `prefer_noexp`. |
+| `prefer_noexp` | `bool` | `False` | Prefer fixed-point when equally precise. |
 | `keep_E` | `bool` | `False` | Keep `E` in scientific notation (`1.23E+7` vs `1.23+7`). |
 | `include_linenum` | `bool` | `True` | Add 5-digit line numbers to output. |
 | `strict_datatypes` | `bool` | `False` | Error on float-to-int conversion loss. |
@@ -103,7 +103,7 @@ defaults match the Python `endf-parserpy` package conventions.
 
 | Keyword | Type | Default | Description |
 |---------|------|---------|-------------|
-| `endf_format` | `str` | `"endf6"` | Recipe flavour: `"endf6"`, `"endf6-ext"`, `"jendl"`, `"pendf"`, `"errorr"`. |
+| `endf_format` | `str` | `"endf6-ext"` | Recipe flavour: `"endf6"`, `"endf6-ext"`, `"jendl"`, `"pendf"`, `"errorr"`. |
 | `recipes_dir` | `str` | *none* | Path to a directory of `.recipe` files (overrides `endf_format`). |
 
 #### Examples
@@ -418,8 +418,8 @@ implemented in Rust for performance. Key differences:
 | Language | Python (with optional C++ compiled parsers) | Rust (via PyO3) |
 | Recipe system | Lark grammar + Python interpreter | Pest grammar + Rust interpreter |
 | Data structure | Nested Python dicts | Nested Python dicts (identical) |
-| Parse speed | ~1x (Python) / ~50-100x (C++) | Comparable to C++ compiled parsers |
-| Write speed | ~1x (Python) / ~50-100x (C++) | Comparable to C++ compiled parsers |
+| Parse speed | 1x (Python) / ~90x (C++) | ~11x (interpreter) / ~21x (compiled); see the README's Performance section |
+| Write speed | not benchmarked | not benchmarked |
 | `EndfDict` / `EndfPath` | Yes | Not yet (use plain dict access) |
 | `EndfFloat` | Yes | Infrastructure in place, not yet exposed |
 | `explain()` | Yes | Not yet |

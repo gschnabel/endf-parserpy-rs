@@ -28,7 +28,7 @@ use super::state::InterpreterState;
 pub enum FieldMapping {
     /// Store field value into this scalar variable name.
     Variable(String),
-    /// Store field value into an indexed variable: name[indices].
+    /// Store field value into an indexed variable: `name[indices]`.
     IndexedVariable {
         name: String,
         indices: Vec<IndexSource>,
@@ -70,7 +70,7 @@ pub enum FastPattern {
 /// How a LIST body item maps to the data dictionary.
 #[derive(Clone, Debug)]
 pub enum ListBodyMapping {
-    /// A simple indexed variable: name[loop_var_expr]
+    /// A simple indexed variable: `name[loop_var_expr]`
     /// We store the variable name and the index expression.
     IndexedVar {
         name: String,
@@ -393,8 +393,8 @@ fn read_tab1_from_strings(
 ) -> EndfResult<(records::ContRecord, records::Tab1Body, usize)> {
     // Read header line
     let (cont, _ctrl) = records::read_cont(&lines[ofs], read_opts)?;
-    let nr = cont.n1 as usize;
-    let np = cont.n2 as usize;
+    let nr = records::read_count(cont.n1, "N1")?;
+    let np = records::read_count(cont.n2, "N2")?;
     // Build a small slice just for the body lines needed.
     // Body needs: ceil(2*NR/6) + ceil(2*NP/6) lines
     let body_lines_needed = ((2 * nr + 5) / 6) + ((2 * np + 5) / 6);
@@ -411,7 +411,7 @@ fn read_list_from_strings(
     read_opts: &ReadOpts,
 ) -> EndfResult<(records::ContRecord, Vec<f64>, usize)> {
     let (cont, _ctrl) = records::read_cont(&lines[ofs], read_opts)?;
-    let npl = cont.n1 as usize;
+    let npl = records::read_count(cont.n1, "N1")?;
     if npl == 0 {
         return Ok((cont, Vec::new(), ofs + 1));
     }
@@ -666,8 +666,9 @@ pub fn execute_fast_list_loop(
 
 /// Set a value at a nested index path in the data dictionary.
 /// This is a simplified version of set_var_value for the fast path
-/// where indices are already resolved to i64 values.
-fn set_indexed_value(
+/// where indices are already resolved to i64 values. Containers are
+/// created according to `opts.array_type`.
+pub(super) fn set_indexed_value(
     scope: &mut EndfValue,
     name: &str,
     indices: &[i64],
@@ -706,7 +707,7 @@ fn set_indexed_value(
                 current = d.get_mut(&key).unwrap();
             }
             EndfValue::List(ref mut l) => {
-                let uidx = idx as usize;
+                let uidx = crate::value::list_position(idx)?;
                 if is_last {
                     while l.len() <= uidx {
                         l.push(None);
@@ -768,7 +769,7 @@ fn set_indexed_value_precreated(
                 current = d.get_mut(&key).unwrap();
             }
             EndfValue::List(ref mut l) => {
-                let uidx = idx as usize;
+                let uidx = crate::value::list_position(idx)?;
                 while l.len() <= uidx {
                     l.push(None);
                 }

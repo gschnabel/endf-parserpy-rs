@@ -1,65 +1,46 @@
-use endf::parser::EndfParser;
-use endf::value::{EndfValue, EndfKey};
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
+//! Report sections that cannot be parsed with a recipe and are kept as raw
+//! text, across every sublibrary. Needs library data; see
+//! `tests/common/mod.rs`.
 
-const ENDF_DIR: &str = "/path/to/endf/library";
+mod common;
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+/// MF numbers without a recipe yet: MF26 (electro-atomic angle/energy
+/// distributions) and MF28 (atomic relaxation).
+const NO_RECIPE_MF: &[i64] = &[26, 28];
 
 #[test]
-#[ignore]
+#[ignore = "needs ENDF/B data: set ENDF_DIR"]
 fn find_raw_mfmt_sections() {
-    let dir = Path::new(ENDF_DIR);
-    if !dir.exists() { return; }
-
-    let parser = EndfParser::builder()
-        .ignore_number_mismatch(true)
-        .ignore_zero_mismatch(true)
-        .ignore_send_records(true)
-        .ignore_missing_tpid(true)
-        .ignore_blank_lines(true)
-        .nofail(true)
-        .build()
-        .unwrap();
-
-    // (mf, mt) → list of files containing it as raw
-    let mut raw_map: BTreeMap<(i64, i64), Vec<String>> = BTreeMap::new();
-
-    let mut entries: Vec<_> = fs::read_dir(dir).unwrap()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("endf"))
-        .collect();
-    entries.sort_by_key(|e| e.path());
-
-    for entry in &entries {
-        let path = entry.path();
-        let fname = path.file_name().unwrap().to_str().unwrap().to_string();
-        let data = match parser.parse_file(&path) {
-            Ok(d) => d,
-            Err(_) => continue,
-        };
-        let mf_dict = data.as_dict().unwrap();
-        for (mf_key, mt_val) in mf_dict {
-            let mf = match mf_key { EndfKey::Int(n) => *n, _ => continue };
-            let mt_dict = match mt_val.as_dict() { Some(d) => d, None => continue };
-            for (mt_key, section) in mt_dict {
-                let mt = match mt_key { EndfKey::Int(n) => *n, _ => continue };
-                if matches!(section, EndfValue::Str(_)) {
-                    raw_map.entry((mf, mt)).or_default().push(fname.clone());
-                }
+    let parser = common::library_parser(true, false);
+    let raw: Mutex<BTreeMap<(i64, i64), Vec<String>>> = Mutex::new(BTreeMap::new());
+    let mut total = 0;
+    for dir in common::sublibraries() {
+        let files = common::endf_files(&dir);
+        total += files.len();
+        let problems = common::check_files(&files, |path, text| {
+            let data = match parser.parse(text) {
+                Ok(d) => d,
+                Err(e) => return Some(format!("parse: {}", e)),
+            };
+            let mut raw = raw.lock().unwrap();
+            for key in common::raw_sections(&data) {
+                raw.entry(key).or_default().push(path.to_string());
             }
-        }
+            None
+        });
+        common::assert_no_problems(&dir.display().to_string(), files.len(), &problems);
     }
 
-    println!("\nRaw (recipe-less) MF/MT sections across 558 ENDF/B-VIII.1 files:\n");
-    println!("{:<6} {:<6} {:<8} {}", "MF", "MT", "Count", "Example files");
-    println!("{}", "-".repeat(70));
-    for ((mf, mt), files) in &raw_map {
-        let examples: Vec<&str> = files.iter().take(3).map(|s| s.as_str()).collect();
-        let suffix = if files.len() > 3 { format!(", ... ({} total)", files.len()) } else { String::new() };
-        println!("{:<6} {:<6} {:<8} {}{}", mf, mt, files.len(), examples.join(", "), suffix);
+    let raw = raw.into_inner().unwrap();
+    println!("\nRaw (recipe-less) MF/MT sections in {} files:\n", total);
+    println!("{:<6} {:<6} {:<8} Example files", "MF", "MT", "Count");
+    for ((mf, mt), files) in &raw {
+        let examples: Vec<&str> = files.iter().take(3).map(String::as_str).collect();
+        println!("{:<6} {:<6} {:<8} {}", mf, mt, files.len(), examples.join(", "));
     }
-    println!("\nTotal: {} distinct MF/MT combinations, {} raw section instances",
-        raw_map.len(),
-        raw_map.values().map(|v| v.len()).sum::<usize>());
+    let unexpected: Vec<_> = raw.keys().filter(|(mf, _)| !NO_RECIPE_MF.contains(mf)).collect();
+    assert!(unexpected.is_empty(), "sections that should parse but are raw: {:?}", unexpected);
 }

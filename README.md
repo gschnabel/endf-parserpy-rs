@@ -34,7 +34,7 @@ in Rust for speed and safety.
 
 ### Python (via maturin)
 
-Requires Rust >= 1.83 and [maturin](https://www.maturin.rs/).
+Requires Rust >= 1.85 and [maturin](https://www.maturin.rs/).
 
 ```bash
 pip install maturin
@@ -49,7 +49,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-endf = "0.1"
+endf = "0.3"
 ```
 
 ### CLI tool
@@ -60,26 +60,44 @@ cargo build --release --bin endf_tool
 
 ## Performance
 
-Parsing the complete ENDF/B-VIII.1 neutron sublibrary (558 files, 1.28 GB)
-using the `endf6-ext` recipe format, called from Python:
+Parsing the complete ENDF/B-VIII.1 neutron sublibrary (558 files,
+1,280 MiB), one file at a time on a single thread, called from Python:
 
 | Parser | Time | Speed |
 |--------|-----:|------:|
-| endf-parserpy interpreter (Python) | ~3971s | 0.32 MB/s |
-| endf-parserpy C++ compiled parser | 28s | 46.6 MB/s |
-| endf-parserpy-rs interpreter | 73s | 17.5 MB/s |
-| endf-parserpy-rs compiled parser | 40s | 32.0 MB/s |
+| endf-parserpy Python interpreter (`endf6-ext`) | ~463 s | 2.8 MiB/s |
+| endf-parserpy C++ compiled parser (`endf6-ext`) | 5.0 s | 255 MiB/s |
+| endf-parserpy-rs interpreter (`endf6-ext`) | 43.4 s | 29.5 MiB/s |
+| endf-parserpy-rs compiled parser (`endf6`) | 22.0 s | 58.2 MiB/s |
 
-The Python interpreter time is extrapolated from a stratified sample
-(35% of the library). All other parsers were benchmarked on the full
-library. Times include Python-side overhead (dict conversion).
+Times include building the Python dicts. The Python interpreter time is
+extrapolated from every third file (186 files, 389 MiB, 141 s); all other
+parsers were timed on the full library. Measured with
+`benchmarks/benchmark_parsers.py`.
 
-Pure Rust performance (no Python overhead):
+Pure Rust performance (no Python overhead), measured with the `bench_all`
+binary of `endf-compiled`:
 
 | Parser | Time | Speed |
 |--------|-----:|------:|
-| Rust interpreter (endf6-ext) | 58s | 22.0 MB/s |
-| Rust compiled parser (endf6) | 32s | 40.0 MB/s |
+| Rust interpreter (`endf6-ext`) | 36.4 s | 35.2 MiB/s |
+| Rust compiled parser (`endf6`) | 15.2 s | 84.3 MiB/s |
+
+All parsers report zero errors. Setup: AMD Ryzen AI 9 HX 370, Linux,
+Python 3.14, endf-parserpy 0.19.0, endf-parserpy-rs 0.3.0; best of two runs
+(the Python interpreter ran once). For parsing speed alone, the C++ parser
+of endf-parserpy 0.19 is the fastest option; endf-parserpy-rs runs without
+a C++ toolchain, also in the browser via WebAssembly, and its pure-Rust API
+avoids the dict conversion.
+
+To reproduce:
+
+```bash
+pip install endf-parserpy          # reference parsers
+maturin develop --release -m crates/endf-parserpy-rs/Cargo.toml
+python benchmarks/benchmark_parsers.py /path/to/neutrons-version.VIII.1
+cargo run --release -p endf-compiled --bin bench_all -- /path/to/neutrons-version.VIII.1
+```
 
 ## Quick Start
 
@@ -225,6 +243,24 @@ python3 build_standalone.py
 The resulting file embeds the WebAssembly binary as base64 and instantiates
 it from bytes (`WebAssembly.instantiate`) instead of fetching it, so it makes
 no network requests whatsoever — ideal for offline demos.
+
+## Testing
+
+`cargo test --workspace` runs the unit and integration tests, which need no
+external data.
+
+Tests that read real evaluations are ignored by default. To run them, point
+`ENDF_DIR` at an ENDF/B library: either its root, with sublibrary folders
+such as `neutrons-version.VIII.1`, or a single folder of `.endf` files.
+
+```bash
+ENDF_DIR=/path/to/ENDF-B-VIII.1 cargo test -p endf --release -- --ignored
+```
+
+These tests parse, write and re-parse every file in every sublibrary, and
+check that nothing changes beyond the rounding of floats to 11-character
+fields. With `preserve_value_strings`, no values may change at all. A full
+run over ENDF/B-VIII.1 (5,135 files) takes about 10 minutes.
 
 ## Documentation
 

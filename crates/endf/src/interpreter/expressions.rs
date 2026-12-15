@@ -314,7 +314,7 @@ pub fn set_var_value(
                 current = d.get_mut(&key).unwrap();
             }
             EndfValue::List(ref mut l) => {
-                let uidx = idx as usize;
+                let uidx = crate::value::list_position(idx)?;
                 // Extend list if necessary.
                 while l.len() <= uidx {
                     l.push(None);

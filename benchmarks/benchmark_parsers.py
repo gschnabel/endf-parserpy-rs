@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Benchmark: Python C++ parser vs Rust interpreter vs Compiled Rust parser.
+"""Benchmark the endf-parserpy reference parsers against endf-parserpy-rs.
 
-All three are called via their Python APIs to ensure a fair comparison
-(same I/O overhead, same Python loop, same file list).
+All parsers are called through their Python APIs with the same options and
+file list, so times include the conversion to Python dicts.
+
+Usage:
+    python3 benchmark_parsers.py <endf-directory> [--py-stride N]
+
+The pure-Python reference interpreter is slow; it parses every N-th file
+(default 3) and its time is extrapolated to the whole directory.
 """
 
+import argparse
 import glob
 import os
-import sys
 import time
+import warnings
 
 PARSER_OPTS = dict(
     ignore_number_mismatch=True,
@@ -19,64 +26,59 @@ PARSER_OPTS = dict(
     ignore_blank_lines=True,
 )
 
+# endf-parserpy warns about every tolerated mismatch; printing those would
+# be timed along with the parsing.
+warnings.simplefilter("ignore")
 
-def benchmark(name, parse_fn, files, mb):
-    """Run a single benchmark: warmup + timed run."""
-    # Warmup
-    try:
-        parse_fn(files[0])
-    except Exception:
-        pass
 
+def mib(files):
+    return sum(os.path.getsize(f) for f in files) / 1024 / 1024
+
+
+def benchmark(name, parser, files, total_mib):
+    """Warm up, then time parsing `files`. The time is scaled to `total_mib`
+    when `files` is a sample."""
+    parser.parsefile(files[0])
     errors = 0
     t0 = time.perf_counter()
     for f in files:
         try:
-            parse_fn(f)
+            parser.parsefile(f)
         except Exception:
             errors += 1
     elapsed = time.perf_counter() - t0
-    rate = mb / elapsed
-    print(f"  {name:30s}  {elapsed:6.1f}s  {rate:6.1f} MB/s  errors={errors}")
-    return elapsed, rate, errors
+    sample_mib = mib(files)
+    full = elapsed * total_mib / sample_mib
+    note = "" if sample_mib == total_mib else f"  (extrapolated from {len(files)} files, {elapsed:.0f}s)"
+    print(f"  {name:40s} {full:7.1f}s {total_mib / full:7.2f} MiB/s  errors={errors}{note}", flush=True)
 
 
 def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <endf-directory>", file=sys.stderr)
-        sys.exit(1)
-    endf_dir = sys.argv[1]
-    files = sorted(glob.glob(os.path.join(endf_dir, "*.endf")))
-    total_bytes = sum(os.path.getsize(f) for f in files)
-    mb = total_bytes / 1024 / 1024
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("directory")
+    ap.add_argument("--py-stride", type=int, default=3, help="sample every N-th file for the Python interpreter")
+    args = ap.parse_args()
 
-    print(f"Files: {len(files)}, Total: {mb:.1f} MB")
-    print()
+    files = sorted(glob.glob(os.path.join(args.directory, "*.endf")))
+    total = mib(files)
+    print(f"Files: {len(files)}, total: {total:.1f} MiB\n")
 
-    # --- Python C++ parser ---
+    parsers = []
     try:
-        from endf_parserpy import EndfParserCpp
-        cpp = EndfParserCpp(**PARSER_OPTS, endf_format="endf6")
-        benchmark("Python C++ parser (endf6)", lambda f: cpp.parsefile(f), files, mb)
+        from endf_parserpy import EndfParserCpp, EndfParserPy
+        parsers.append(("endf-parserpy C++ (endf6-ext)", EndfParserCpp(endf_format="endf6-ext", **PARSER_OPTS), 1))
+        parsers.append(("endf-parserpy Python (endf6-ext)", EndfParserPy(endf_format="endf6-ext", **PARSER_OPTS), args.py_stride))
     except ImportError:
-        print("  Python C++ parser: not available")
-
-    # --- Rust interpreter ---
+        print("  endf-parserpy: not installed")
     try:
-        from endf_parserpy_rs import EndfParser
-        interp = EndfParser(**PARSER_OPTS)
-        benchmark("Rust interpreter", lambda f: interp.parsefile(f), files, mb)
+        from endf_parserpy_rs import CompiledParser, EndfParser
+        parsers.append(("endf-parserpy-rs interpreter (endf6-ext)", EndfParser(endf_format="endf6-ext", **PARSER_OPTS), 1))
+        parsers.append(("endf-parserpy-rs compiled (endf6)", CompiledParser(**PARSER_OPTS), 1))
     except ImportError:
-        print("  Rust interpreter: not available")
+        print("  endf-parserpy-rs: not installed")
 
-    # --- Compiled Rust parser ---
-    try:
-        from endf_parserpy_rs import CompiledParser
-        compiled = CompiledParser(**PARSER_OPTS)
-        benchmark("Compiled Rust parser", lambda f: compiled.parsefile(f), files, mb)
-    except ImportError:
-        print("  Compiled Rust parser: not available")
-
+    for name, parser, stride in parsers:
+        benchmark(name, parser, files[::stride], total)
     print()
 
 

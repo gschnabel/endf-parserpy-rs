@@ -72,7 +72,7 @@ pub fn open_section(
             }
             EndfValue::List(ref mut l) => {
                 if let EndfKey::Int(idx) = key {
-                    let uidx = *idx as usize;
+                    let uidx = crate::value::list_position(*idx)?;
                     if create_missing {
                         while l.len() <= uidx {
                             l.push(None);

@@ -1,11 +1,10 @@
 [package]
 name = "endf"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 description = "Recipe-driven parser and writer for ENDF-6 nuclear data files"
 license = "MIT"
 repository = "https://github.com/gschnabel/endf-parserpy-rs"
-homepage = "https://github.com/gschnabel/endf-parserpy-rs"
 keywords = ["endf", "nuclear-data", "parser", "fortran", "nuclear-physics"]
 categories = ["parser-implementations", "science"]
 readme = "README.md"

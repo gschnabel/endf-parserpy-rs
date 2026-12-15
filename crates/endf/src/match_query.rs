@@ -366,4 +366,221 @@ mod tests {
         // Path doesn't exist → no values → comparison is false
         assert!(!evaluate_query("/99/1/ZA > 0", &data).unwrap());
     }
+
+    // ----- additional tests -----
+
+    #[test]
+    fn all_comparison_operators() {
+        let d = make_test_data();
+        assert!(evaluate_query("/3/1/NP >= 100", &d).unwrap());
+        assert!(!evaluate_query("/3/1/NP >= 101", &d).unwrap());
+        assert!(evaluate_query("/3/1/NP <= 100", &d).unwrap());
+        assert!(!evaluate_query("/3/1/NP <= 99", &d).unwrap());
+        assert!(evaluate_query("/3/1/NP < 101", &d).unwrap());
+        assert!(!evaluate_query("/3/1/NP < 100", &d).unwrap());
+        assert!(evaluate_query("/3/1/NP != 99", &d).unwrap());
+        assert!(!evaluate_query("/3/1/NP != 100", &d).unwrap());
+    }
+
+    #[test]
+    fn number_literal_forms() {
+        let d = make_test_data();
+        assert!(evaluate_query("/1/451/AWR > 55.8", &d).unwrap());
+        assert!(evaluate_query("/1/451/ZA == 2.6056e4", &d).unwrap());
+        assert!(evaluate_query("/1/451/ZA == 2.6056E+4", &d).unwrap());
+        assert!(evaluate_query("/1/451/ZA > -1", &d).unwrap());
+        assert!(evaluate_query("/1/451/AWR < 5.6e+1", &d).unwrap());
+    }
+
+    #[test]
+    fn literal_on_left_and_path_on_right() {
+        let d = make_test_data();
+        assert!(evaluate_query("26000 < /1/451/ZA", &d).unwrap());
+        assert!(evaluate_query("1 == 1", &d).unwrap());
+        assert!(!evaluate_query("1 == 2", &d).unwrap());
+    }
+
+    #[test]
+    fn path_to_path_comparison() {
+        let d = make_test_data();
+        assert!(evaluate_query("/3/1/NP > /3/2/NP", &d).unwrap());
+        assert!(!evaluate_query("/3/1/NR == /3/2/NR", &d).unwrap());
+        // Wildcards on both sides: any pair satisfying it.
+        assert!(evaluate_query("/3/*/NR < /3/*/NR", &d).unwrap());
+    }
+
+    #[test]
+    fn whitespace_is_flexible() {
+        let d = make_test_data();
+        assert!(evaluate_query("  /1/451/LFI==0  ", &d).unwrap());
+        assert!(evaluate_query("/1/451/LFI==0&/3/1/NR==1", &d).unwrap());
+        assert!(evaluate_query("\t!( /1/451/LFI == 1 )", &d).unwrap());
+    }
+
+    #[test]
+    fn trailing_slash_in_path() {
+        let d = make_test_data();
+        assert!(evaluate_query("/1/451/ZA/ > 0", &d).unwrap());
+        assert!(evaluate_query("exists(/1/451/)", &d).unwrap());
+    }
+
+    #[test]
+    fn and_binds_tighter_than_or() {
+        let d = make_test_data();
+        // true | (false & false) == true
+        assert!(evaluate_query("/3/1/NR == 1 | /3/1/NR == 9 & /3/2/NR == 9", &d).unwrap());
+        // (true | false) & false == false
+        assert!(!evaluate_query("(/3/1/NR == 1 | /3/1/NR == 9) & /3/2/NR == 9", &d).unwrap());
+    }
+
+    #[test]
+    fn double_negation_and_nested_parens() {
+        let d = make_test_data();
+        assert!(evaluate_query("!!(/3/1/NR == 1)", &d).unwrap());
+        assert!(evaluate_query("((/3/1/NR == 1))", &d).unwrap());
+        assert!(evaluate_query("!exists(/8/457)", &d).unwrap());
+    }
+
+    #[test]
+    fn exists_with_wildcards() {
+        let d = make_test_data();
+        assert!(evaluate_query("exists(/3/*/NP)", &d).unwrap());
+        assert!(evaluate_query("exists(/*/451)", &d).unwrap());
+        assert!(!evaluate_query("exists(/3/*/ZA)", &d).unwrap());
+        assert!(!evaluate_query("exists(/8/*)", &d).unwrap());
+    }
+
+    #[test]
+    fn exists_on_containers() {
+        let d = make_test_data();
+        assert!(evaluate_query("exists(/3)", &d).unwrap());
+        assert!(evaluate_query("exists(/3/2)", &d).unwrap());
+    }
+
+    #[test]
+    fn missing_path_makes_not_equal_false_too() {
+        let d = make_test_data();
+        // A missing path yields no values, so every relation is false,
+        // including `!=`. Negating the `==` relation is therefore not the
+        // same as `!=`.
+        assert!(!evaluate_query("/99/1/ZA != 0", &d).unwrap());
+        assert!(evaluate_query("!(/99/1/ZA == 0)", &d).unwrap());
+    }
+
+    #[test]
+    fn non_numeric_values_never_compare() {
+        let mut d = make_test_data();
+        d.set_path("1/451/NAME", EndfValue::Str("Fe56".into()));
+        assert!(!evaluate_query("/1/451/NAME == 0", &d).unwrap());
+        assert!(!evaluate_query("/1/451 == 0", &d).unwrap(), "dict is not numeric");
+        assert!(evaluate_query("exists(/1/451/NAME)", &d).unwrap());
+    }
+
+    #[test]
+    fn preserved_float_compares_by_value() {
+        let mut d = make_test_data();
+        d.set_path("1/451/QX", EndfValue::PreservedFloat(2.5, " 2.500000+0".into()));
+        assert!(evaluate_query("/1/451/QX == 2.5", &d).unwrap());
+    }
+
+    #[test]
+    fn wildcard_over_list() {
+        let mut d = make_test_data();
+        d.set_path("3/1/E", EndfValue::List(vec![
+            Some(EndfValue::Float(1.0)),
+            None,
+            Some(EndfValue::Float(5.0)),
+        ]));
+        assert!(evaluate_query("/3/1/E/* > 4", &d).unwrap());
+        assert!(!evaluate_query("/3/1/E/* > 5", &d).unwrap());
+        assert!(evaluate_query("exists(/3/1/E/*)", &d).unwrap());
+    }
+
+    #[test]
+    fn wildcard_over_scalar_matches_nothing() {
+        let d = make_test_data();
+        assert!(!evaluate_query("/1/451/ZA/* > 0", &d).unwrap());
+    }
+
+    #[test]
+    fn multiple_wildcards() {
+        let d = make_test_data();
+        assert!(evaluate_query("/*/*/NP == 50", &d).unwrap());
+        assert!(evaluate_query("/*/*/LFI == 0", &d).unwrap());
+        assert!(!evaluate_query("/*/*/NP == 51", &d).unwrap());
+    }
+
+    #[test]
+    fn syntax_errors() {
+        let d = make_test_data();
+        for q in [
+            "",
+            "/1/451/ZA",          // no operator
+            "/1/451/ZA >",        // missing rhs
+            "/1/451/ZA = 1",      // single '='
+            "1/451/ZA > 0",       // path without leading slash
+            "/1/451/ZA > 0 &",    // dangling operator
+            "(/1/451/ZA > 0",     // unbalanced paren
+            "exists /1/451",      // missing parens
+            "/1/451/ZA > 0 && /3/1/NR == 1",
+            "/1/451/_x > 0",      // element cannot start with underscore
+            "/1/451/ZA > .5",
+        ] {
+            let r = evaluate_query(q, &d);
+            assert!(r.is_err(), "expected parse error for {:?}, got {:?}", q, r);
+            assert!(r.unwrap_err().starts_with("Query parse error"));
+        }
+    }
+
+    #[test]
+    fn with_matches_reports_values() {
+        let mut d = make_test_data();
+        d.set_path("1/451/NAME", EndfValue::Str("  Fe56  ".into()));
+        let (ok, assignments) = evaluate_query_with_matches(
+            "/1/451/LFI == 0 & /1/451/AWR > 1 & exists(/1/451/NAME) & exists(/3/1) & exists(/9/9)",
+            &d,
+        ).unwrap();
+        assert!(!ok);
+        let get = |p: &str| assignments.iter().find(|(k, _)| k == p).map(|(_, v)| v.as_str());
+        assert_eq!(get("/1/451/LFI"), Some("0"));
+        assert_eq!(get("/1/451/AWR"), Some("55.845"));
+        assert_eq!(get("/1/451/NAME"), Some("\"Fe56\""), "strings are trimmed and quoted");
+        assert_eq!(get("/3/1"), Some("<dict>"));
+        assert_eq!(get("/9/9"), Some("<not found>"));
+        assert_eq!(assignments.len(), 5);
+    }
+
+    #[test]
+    fn with_matches_list_and_result() {
+        let mut d = make_test_data();
+        d.set_path("3/1/E", EndfValue::List(vec![Some(EndfValue::Int(1))]));
+        let (ok, a) = evaluate_query_with_matches("exists(/3/1/E)", &d).unwrap();
+        assert!(ok);
+        assert_eq!(a, vec![("/3/1/E".to_string(), "<list>".to_string())]);
+    }
+
+    #[test]
+    fn with_matches_literal_only_has_no_assignments() {
+        let d = make_test_data();
+        let (ok, a) = evaluate_query_with_matches("1 < 2", &d).unwrap();
+        assert!(ok);
+        assert!(a.is_empty());
+    }
+
+    #[test]
+    fn with_matches_parse_error() {
+        assert!(evaluate_query_with_matches("garbage", &make_test_data()).is_err());
+    }
+
+    #[test]
+    fn with_matches_agrees_with_evaluate_query() {
+        let d = make_test_data();
+        for q in ["/1/451/ZA > 26000", "/3/*/NR == 3", "!exists(/8/457) | /1/451/LFI == 1"] {
+            assert_eq!(
+                evaluate_query(q, &d).unwrap(),
+                evaluate_query_with_matches(q, &d).unwrap().0,
+                "{}", q
+            );
+        }
+    }
 }

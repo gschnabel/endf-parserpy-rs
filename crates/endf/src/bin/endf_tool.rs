@@ -327,6 +327,20 @@ fn cmd_endf2json(input: &str, output: &str, pretty: bool, lossless: bool,
     eprintln!("Done.");
 }
 
+/// Read JSON in either format. Lossless JSON is recognized by its type tag: the
+/// top level is an object with the single key `"Dict"`, whereas the top-level
+/// keys of human-friendly JSON are MF numbers.
+fn data_from_json(json_str: &str) -> serde_json::Result<EndfValue> {
+    let value: serde_json::Value = serde_json::from_str(json_str)?;
+    let lossless = value.as_object().is_some_and(|o| o.len() == 1 && o.contains_key("Dict"));
+    if lossless {
+        // Parse the text again: `value` has lost the order of the keys.
+        serde_json::from_str(json_str)
+    } else {
+        Ok(json::json_to_endf(&value))
+    }
+}
+
 fn cmd_json2endf(input: &str, output: &str, _threads: usize, common: &CommonOpts) {
     let parser = build_parser(common);
 
@@ -336,9 +350,7 @@ fn cmd_json2endf(input: &str, output: &str, _threads: usize, common: &CommonOpts
         process::exit(1);
     });
 
-    let data: EndfValue = json::from_json_string(&json_str).or_else(|_| {
-        serde_json::from_str::<EndfValue>(&json_str)
-    }).unwrap_or_else(|e| {
+    let data = data_from_json(&json_str).unwrap_or_else(|e| {
         eprintln!("JSON parse error: {}", e);
         process::exit(1);
     });
@@ -1052,5 +1064,241 @@ fn main() {
         Commands::Compare { file1, file2, atol, rtol, common } => {
             cmd_compare(&file1, &file2, atol, rtol, &common);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use endf::options::WriteOpts;
+    use endf::records::{write_cont, write_dir, write_text, ContRecord, CtrlRecord, DirRecord, TextRecord};
+
+    fn diffs(a: &EndfValue, b: &EndfValue, atol: f64, rtol: f64) -> Vec<String> {
+        let mut d = Vec::new();
+        compare_values(a, b, "", atol, rtol, &mut d);
+        d
+    }
+
+    // ----- data_from_json -----
+
+    fn tape() -> EndfValue {
+        let mut root = EndfValue::new_dict();
+        root.set_path("0/0/TPID", EndfValue::Str("HEADER".into()));
+        for mf in [2i64, 3, 12] {
+            root.set_path(&format!("{mf}/2/ZA"), EndfValue::Float(26056.0));
+            root.set_path(&format!("{mf}/102/MAT"), EndfValue::Int(2631));
+        }
+        root.set_path("3/2/QM", EndfValue::PreservedFloat(1.5, "1.5+0".into()));
+        root
+    }
+
+    #[test]
+    fn lossless_json_is_restored_exactly() {
+        let root = tape();
+        for s in [serde_json::to_string(&root).unwrap(), serde_json::to_string_pretty(&root).unwrap()] {
+            let back = data_from_json(&s).unwrap();
+            // Debug output shows types, original strings and key order.
+            assert_eq!(format!("{:?}", back), format!("{:?}", root));
+        }
+    }
+
+    #[test]
+    fn human_friendly_json_is_accepted() {
+        let root = tape();
+        let back = data_from_json(&json::to_json_string(&root, true).unwrap()).unwrap();
+        assert!(diffs(&root, &back, 0.0, 0.0).is_empty());
+        let mfs: Vec<String> = back.as_dict().unwrap().keys().map(|k| k.to_string()).collect();
+        assert_eq!(mfs, ["0", "2", "3", "12"]);
+    }
+
+    #[test]
+    fn damaged_json_is_an_error() {
+        assert!(data_from_json("{not json").is_err());
+        // Lossless format with a key that lacks its type prefix
+        assert!(data_from_json(r#"{"Dict": {"3": {"Int": 1}}}"#).is_err());
+    }
+
+    // ----- floats_close -----
+
+    #[test]
+    fn floats_close_exact_and_tolerances() {
+        assert!(floats_close(1.0, 1.0, 0.0, 0.0));
+        assert!(floats_close(f64::INFINITY, f64::INFINITY, 0.0, 0.0));
+        assert!(!floats_close(1.0, 1.0 + 1e-12, 0.0, 0.0));
+        assert!(floats_close(1.0, 1.1, 0.1 + 1e-12, 0.0));
+        assert!(!floats_close(1.0, 1.2, 0.1, 0.0));
+        // rtol is relative to the second argument.
+        assert!(floats_close(99.0, 100.0, 0.0, 0.01));
+        assert!(!floats_close(100.0, 99.0, 0.0, 0.01 * 0.99));
+        assert!(!floats_close(f64::NAN, f64::NAN, 1.0, 1.0));
+    }
+
+    // ----- compare_values -----
+
+    #[test]
+    fn compare_equal_trees_have_no_diffs() {
+        let mut a = EndfValue::new_dict();
+        a.set_path("3/1/ZA", EndfValue::Float(26056.0));
+        a.set_path("3/1/E", EndfValue::List(vec![None, Some(EndfValue::Int(1))]));
+        assert!(diffs(&a, &a.clone(), 0.0, 0.0).is_empty());
+    }
+
+    #[test]
+    fn compare_numeric_mixed_types() {
+        assert!(diffs(&EndfValue::Int(2), &EndfValue::Float(2.0), 0.0, 0.0).is_empty());
+        assert!(diffs(&EndfValue::Float(2.0), &EndfValue::Int(2), 0.0, 0.0).is_empty());
+        assert!(diffs(&EndfValue::PreservedFloat(2.0, "2.0".into()), &EndfValue::Float(2.0), 0.0, 0.0).is_empty());
+        assert_eq!(diffs(&EndfValue::Int(2), &EndfValue::Int(3), 0.0, 0.0).len(), 1);
+        assert_eq!(diffs(&EndfValue::Int(2), &EndfValue::Float(2.5), 0.0, 0.0).len(), 1);
+        assert!(diffs(&EndfValue::Int(2), &EndfValue::Float(2.5), 0.5, 0.0).is_empty());
+    }
+
+    #[test]
+    fn compare_strings_ignore_trailing_whitespace_only() {
+        let s = |x: &str| EndfValue::Str(x.into());
+        assert!(diffs(&s("abc   "), &s("abc"), 0.0, 0.0).is_empty());
+        assert_eq!(diffs(&s("  abc"), &s("abc"), 0.0, 0.0).len(), 1);
+    }
+
+    #[test]
+    fn compare_reports_missing_keys_both_ways_with_paths() {
+        let mut a = EndfValue::new_dict();
+        a.set_path("3/1/ZA", EndfValue::Int(1));
+        a.set_path("3/1/onlyA", EndfValue::Int(1));
+        let mut b = EndfValue::new_dict();
+        b.set_path("3/1/ZA", EndfValue::Int(2));
+        b.set_path("3/1/onlyB", EndfValue::Int(1));
+        let d = diffs(&a, &b, 0.0, 0.0);
+        assert_eq!(d.len(), 3, "{:?}", d);
+        assert!(d.iter().any(|x| x == "/3/1/onlyA: only in first file"));
+        assert!(d.iter().any(|x| x == "/3/1/onlyB: only in second file"));
+        assert!(d.iter().any(|x| x.starts_with("/3/1/ZA: Int 1 vs 2")));
+    }
+
+    #[test]
+    fn compare_lists() {
+        let l = |v: Vec<Option<i64>>| EndfValue::List(v.into_iter().map(|x| x.map(EndfValue::Int)).collect());
+        let d = diffs(&l(vec![Some(1), Some(2)]), &l(vec![Some(1)]), 0.0, 0.0);
+        assert_eq!(d, vec![": List length 2 vs 1"]);
+        let d = diffs(&l(vec![Some(1), None]), &l(vec![Some(1), Some(2)]), 0.0, 0.0);
+        assert_eq!(d, vec!["[1]: Some vs None"]);
+        let d = diffs(&l(vec![Some(1), Some(5)]), &l(vec![Some(1), Some(6)]), 0.0, 0.0);
+        assert_eq!(d, vec!["[1]: Int 5 vs 6"]);
+    }
+
+    #[test]
+    fn compare_type_mismatch() {
+        let d = diffs(&EndfValue::Str("1".into()), &EndfValue::Int(1), 0.0, 0.0);
+        assert_eq!(d, vec![": type mismatch (Str vs Int)"]);
+        let d = diffs(&EndfValue::new_dict(), &EndfValue::new_list(), 0.0, 0.0);
+        assert_eq!(d, vec![": type mismatch (Dict vs List)"]);
+    }
+
+    #[test]
+    fn compare_caps_number_of_diffs() {
+        let n = 5000;
+        let a = EndfValue::List((0..n).map(|i| Some(EndfValue::Int(i))).collect());
+        let b = EndfValue::List((0..n).map(|i| Some(EndfValue::Int(i + 1))).collect());
+        let d = diffs(&a, &b, 0.0, 0.0);
+        assert!(d.len() <= 1001 + 1, "got {}", d.len());
+        assert!(d.len() > 1000);
+    }
+
+    // ----- expand_globs -----
+
+    #[test]
+    fn expand_globs_matches_and_keeps_literals() {
+        let dir = std::env::temp_dir().join(format!("endf_tool_glob_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["a.endf", "b.endf", "c.txt"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        let pat = format!("{}/*.endf", dir.display());
+        let missing = format!("{}/nothing-*.endf", dir.display());
+        let mut out = expand_globs(&[pat, missing.clone(), "[".to_string()]);
+        let tail = out.split_off(2);
+        out.sort();
+        assert!(out[0].ends_with("a.endf") && out[1].ends_with("b.endf"), "{:?}", out);
+        assert_eq!(tail, vec![missing, "[".to_string()], "no match / bad pattern stay literal");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn expand_globs_empty() {
+        assert!(expand_globs(&[]).is_empty());
+    }
+
+    // ----- update_directory -----
+
+    /// Synthetic MF1/MT451 (NWD=5, stale directory) plus two MF3 sections.
+    fn synthetic_tape(mf3_points: usize) -> String {
+        let o = WriteOpts { include_linenum: false, ..WriteOpts::default() };
+        let c = |mf, mt| CtrlRecord { mat: 2631, mf, mt };
+        let cont = |mf, mt, c1, c2, l1, l2, n1, n2| {
+            write_cont(&ContRecord { c1, c2, l1, l2, n1, n2 }, &c(mf, mt), &o)
+        };
+        let text = |s: &str| write_text(&TextRecord { text: s.into() }, &c(1, 451), &o);
+        let mut l = vec![format!("{:<66}   0 0  0", "TAPE")];
+        l.push(cont(1, 451, 26056.0, 55.454, 0, 0, 0, 0));
+        l.push(cont(1, 451, 0.0, 0.0, 0, 0, 0, 6));
+        l.push(cont(1, 451, 1.0, 2e7, 0, 0, 10, 8));
+        l.push(cont(1, 451, 0.0, 0.0, 0, 0, 5, 1)); // NWD=5, NXC=1 (stale)
+        for _ in 0..5 {
+            l.push(text(""));
+        }
+        l.push(write_dir(&DirRecord { l1: 1, l2: 451, n1: 99, n2: 3 }, &c(1, 451), &o));
+        l.push(endf::records::write_send(2631, 1, &o));
+        l.push(endf::records::write_fend(2631, &o));
+        for mt in [1, 2] {
+            l.push(cont(3, mt, 26056.0, 55.454, 0, 0, 0, 0));
+            l.push(cont(3, mt, 0.0, 0.0, 0, 0, 1, mf3_points as i64));
+            l.push(format!("{:>11}{:>11}{:44}2631 3{:>3}", mf3_points, 2, "", mt));
+            let vals: Vec<f64> = (0..mf3_points).flat_map(|i| [i as f64 + 1.0, 1.0]).collect();
+            l.extend(endf::records::write_endf_numbers(&vals, &c(3, mt), false, &o));
+            l.push(endf::records::write_send(2631, 3, &o));
+        }
+        l.push(endf::records::write_fend(2631, &o));
+        l.push(endf::records::write_mend(&o));
+        l.push(endf::records::write_tend(&o));
+        l.join("\n")
+    }
+
+    fn dir_entries(data: &EndfValue) -> Vec<(i64, i64, i64, i64)> {
+        let mt451 = data.get_path("1/451").unwrap();
+        let n = mt451.get("NXC").unwrap().as_int().unwrap();
+        (1..=n)
+            .map(|i| {
+                let g = |k: &str| mt451.get(k).unwrap().get(i).unwrap().as_int().unwrap();
+                (g("MFx"), g("MTx"), g("NCx"), g("MOD"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn update_directory_rebuilds_entries_and_keeps_mod() {
+        let p = EndfParser::new().unwrap();
+        let mut data = p.parse(&synthetic_tape(4)).unwrap();
+        assert_eq!(dir_entries(&data), vec![(1, 451, 99, 3)]);
+
+        update_directory(&mut data, &p);
+
+        // MF3 sections: HEAD + TAB1 header + 1 interp line + 2 data lines (8 values) = 5.
+        // MF1/451: 4 header lines + NWD (5) + 3 directory lines = 12.
+        assert_eq!(dir_entries(&data), vec![(1, 451, 12, 3), (3, 1, 5, 0), (3, 2, 5, 0)]);
+
+        // The updated data must write out and parse back with the new directory.
+        let back = p.parse(&p.write(&data).unwrap()).unwrap();
+        assert_eq!(dir_entries(&back), dir_entries(&data));
+    }
+
+    #[test]
+    fn update_directory_counts_follow_section_size() {
+        let p = EndfParser::new().unwrap();
+        let mut data = p.parse(&synthetic_tape(7)).unwrap();
+        update_directory(&mut data, &p);
+        // 14 values -> 3 data lines; 3 + 3 = 6 lines.
+        let e = dir_entries(&data);
+        assert_eq!(e[1], (3, 1, 6, 0));
+        assert_eq!(e[2], (3, 2, 6, 0));
     }
 }

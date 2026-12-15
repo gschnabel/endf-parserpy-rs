@@ -1,3 +1,5 @@
+//! Conversion between numbers and Fortran-style ENDF number fields.
+
 use crate::endf_float::EndfFloat;
 use crate::error::{EndfError, EndfResult};
 use crate::options::{ReadOpts, WriteOpts};
@@ -11,6 +13,11 @@ pub fn fortstr_to_f64(s: &str, opts: &ReadOpts) -> EndfResult<f64> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
         return Ok(0.0);
+    }
+    // Numbers are ASCII. Rejecting anything else up front also guarantees
+    // the byte buffer below always holds valid UTF-8.
+    if !trimmed.is_ascii() {
+        return Err(EndfError::InvalidFloat { input: trimmed.to_string() });
     }
 
     // Use a stack buffer (max 24 bytes) to avoid heap allocation.
@@ -281,12 +288,7 @@ pub fn read_fort_floats(line: &str, n: usize, opts: &ReadOpts) -> EndfResult<Vec
     let mut vals = Vec::with_capacity(n);
     for i in 0..n {
         let start = i * width;
-        let end = (start + width).min(line.len());
-        let field = if start < line.len() {
-            &line[start..end]
-        } else {
-            ""
-        };
+        let field = crate::records::columns(line, start, start + width);
         let value = fortstr_to_f64(field, opts)?;
         let orig = if preserve { Some(field.trim().to_string()) } else { None };
         vals.push((value, orig));

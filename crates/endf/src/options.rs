@@ -1,3 +1,5 @@
+//! Options for reading, writing, and interpreting ENDF data.
+
 /// Options controlling how ENDF records are read from text.
 #[derive(Clone, Debug)]
 pub struct ReadOpts {
@@ -83,4 +85,50 @@ impl Default for ParseOpts {
 pub enum ArrayType {
     Dict,
     List,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_opts_defaults() {
+        let o = ReadOpts::default();
+        assert_eq!(o.width, 11);
+        assert!(o.accept_spaces);
+        assert!(!o.preserve_value_strings);
+        assert!(!o.ignore_blank_lines);
+        assert!(!o.ignore_send_records);
+        assert!(!o.ignore_missing_tpid);
+        assert!(!o.nofail);
+    }
+
+    #[test]
+    fn write_opts_defaults_match_python_reference() {
+        let o = WriteOpts::default();
+        assert_eq!(o.width, 11);
+        assert!(!o.abuse_signpos);
+        assert!(!o.skip_intzero);
+        assert!(!o.prefer_noexp);
+        assert!(!o.keep_e);
+        assert!(o.include_linenum);
+        assert!(!o.strict_datatypes);
+        assert!(!o.zero_as_blank);
+    }
+
+    #[test]
+    fn parse_opts_defaults() {
+        let o = ParseOpts::default();
+        assert!(!o.ignore_number_mismatch);
+        assert!(o.ignore_zero_mismatch);
+        assert!(o.ignore_varspec_mismatch);
+        assert!(!o.fuzzy_matching);
+        assert_eq!(o.array_type, ArrayType::Dict);
+    }
+
+    #[test]
+    fn array_type_equality() {
+        assert_eq!(ArrayType::List, ArrayType::List);
+        assert_ne!(ArrayType::Dict, ArrayType::List);
+    }
 }

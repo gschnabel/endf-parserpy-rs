@@ -317,7 +317,7 @@ fn try_fast_map_fields(
                             current = d.get_mut(&key).unwrap();
                         }
                         EndfValue::List(ref mut l) => {
-                            let uidx = idx as usize;
+                            let uidx = crate::value::list_position(idx)?;
                             while l.len() <= uidx {
                                 l.push(None);
                             }
@@ -951,12 +951,8 @@ pub fn map_text(
         // Extract substrings and store in datadic.
         let mut pos = 0;
         for (ph, &w) in placeholders.iter().zip(widths.iter()) {
-            let end = (pos + w).min(text.len());
-            let substr = if pos < text.len() {
-                &text[pos..end]
-            } else {
-                ""
-            };
+            let end = pos + w;
+            let substr = crate::records::columns(&text, pos, end);
             if let Some(ref var) = ph.var {
                 let var_name = var.name.clone();
                 let var_indices = var.indices.clone();
@@ -999,15 +995,12 @@ pub fn map_text(
                 String::new()
             };
 
-            let w = ph.width.unwrap_or(chunk.len());
+            let w = ph.width.unwrap_or(chunk.chars().count());
             text.push_str(&format!("{:<width$}", chunk, width = w));
         }
 
         // Pad or truncate to total width.
-        if text.len() < total_width {
-            text.push_str(&" ".repeat(total_width - text.len()));
-        }
-        let text = text[..total_width].to_string();
+        let text = crate::records::fit_width(&text, total_width);
 
         let rec = TextRecord { text };
         let ctrl = get_ctrl_from_state(state)?;
@@ -1072,8 +1065,8 @@ pub fn map_tab1(
             return Ok(());
         }
 
-        let nr = cont.n1 as usize;
-        let np = cont.n2 as usize;
+        let nr = crate::records::read_count(cont.n1, "N1")?;
+        let np = crate::records::read_count(cont.n2, "N2")?;
         let line_refs: Vec<&str> = state.lines[state.ofs..].iter().map(|s| s.as_str()).collect();
         let (body, body_end, x_origs, y_origs) = read_tab1_body(&line_refs, 0, nr, np, read_opts)?;
         state.ofs += body_end;
@@ -1188,7 +1181,7 @@ pub fn map_tab2(
             return Ok(());
         }
 
-        let nr = cont.n1 as usize;
+        let nr = crate::records::read_count(cont.n1, "N1")?;
         let line_refs: Vec<&str> = state.lines[state.ofs..].iter().map(|s| s.as_str()).collect();
         let (body, body_end) = read_tab2_body(&line_refs, 0, nr, read_opts)?;
         state.ofs += body_end;
@@ -1286,7 +1279,7 @@ pub fn map_list(
             return Ok(());
         }
 
-        let npl = cont.n1 as usize;
+        let npl = crate::records::read_count(cont.n1, "N1")?;
         let preserve = read_opts.preserve_value_strings;
         let line_refs: Vec<&str> = state.lines[state.ofs..].iter().map(|s| s.as_str()).collect();
         let (vals_with_origs, body_end) = read_endf_numbers(&line_refs, npl, 0, read_opts)?;
@@ -1487,31 +1480,15 @@ fn execute_list_plan(
                         indices.push(idx);
                     }
                 }
-                // Ensure container exists (created on first use).
-                let scope = state.current_scope_mut();
-                if !scope.contains_key(*name) {
-                    scope.insert(*name, EndfValue::new_dict());
-                }
-                let mut current = scope.get_mut(*name).unwrap();
-                for (_depth, &idx) in indices[..indices.len()-1].iter().enumerate() {
-                    let key = EndfKey::Int(idx);
-                    match current {
-                        EndfValue::Dict(ref mut d) => {
-                            if !d.contains_key(&key) {
-                                d.insert(key.clone(), EndfValue::new_dict());
-                            }
-                            current = d.get_mut(&key).unwrap();
-                        }
-                        _ => {}
-                    }
-                }
-                let last_key = EndfKey::Int(*indices.last().unwrap());
-                match current {
-                    EndfValue::Dict(ref mut d) => {
-                        d.insert(last_key, EndfValue::Float(val));
-                    }
-                    _ => {}
-                }
+                // Store with containers matching `array_type`, like every
+                // other indexed assignment.
+                super::fast_path::set_indexed_value(
+                    state.current_scope_mut(),
+                    name,
+                    &indices,
+                    EndfValue::Float(val),
+                    parse_opts,
+                )?;
                 *val_idx += 1;
             }
             ListBodyOp::Skip => {
@@ -1816,30 +1793,15 @@ fn execute_list_plan_preserved(
                         indices.push(idx);
                     }
                 }
-                let scope = state.current_scope_mut();
-                if !scope.contains_key(*name) {
-                    scope.insert(*name, EndfValue::new_dict());
-                }
-                let mut current = scope.get_mut(*name).unwrap();
-                for (_depth, &idx) in indices[..indices.len()-1].iter().enumerate() {
-                    let key = EndfKey::Int(idx);
-                    match current {
-                        EndfValue::Dict(ref mut d) => {
-                            if !d.contains_key(&key) {
-                                d.insert(key.clone(), EndfValue::new_dict());
-                            }
-                            current = d.get_mut(&key).unwrap();
-                        }
-                        _ => {}
-                    }
-                }
-                let last_key = EndfKey::Int(*indices.last().unwrap());
-                match current {
-                    EndfValue::Dict(ref mut d) => {
-                        d.insert(last_key, ev);
-                    }
-                    _ => {}
-                }
+                // Store with containers matching `array_type`, like every
+                // other indexed assignment.
+                super::fast_path::set_indexed_value(
+                    state.current_scope_mut(),
+                    name,
+                    &indices,
+                    ev,
+                    parse_opts,
+                )?;
                 *val_idx += 1;
             }
             ListBodyOp::Skip => {

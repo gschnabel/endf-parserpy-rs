@@ -1,3 +1,5 @@
+//! The main entry point: [`EndfParser`], its builder, and section filters.
+
 use std::path::Path;
 
 use crate::error::{EndfError, EndfResult};
@@ -288,8 +290,13 @@ impl EndfParser {
 
         let mut mat = 0i32;
 
-        // First pass: determine MAT from any parsed section.
-        for (_mf_key, mt_dict_val) in mf_dict {
+        // First pass: determine MAT from any parsed material section. MF0
+        // (the tape header) is skipped: its MAT field holds the tape
+        // number, not the material number.
+        for (mf_key, mt_dict_val) in mf_dict {
+            if *mf_key == EndfKey::Int(0) {
+                continue;
+            }
             if let Some(mt_d) = mt_dict_val.as_dict() {
                 for (_mt_key, section_data) in mt_d {
                     if let Some(mat_val) = section_data.get("MAT") {
@@ -602,7 +609,7 @@ impl EndfParserBuilder {
 
     /// Select the ENDF format / recipe flavour.
     ///
-    /// Supported values: `"endf6"` (default), `"endf6-ext"`, `"jendl"`,
+    /// Supported values: `"endf6"`, `"endf6-ext"` (default), `"jendl"`,
     /// `"pendf"`, `"errorr"`.
     ///
     /// This setting is ignored when `recipes_dir` is also set (runtime
@@ -620,5 +627,371 @@ impl EndfParserBuilder {
         };
         let engine = Engine::new(catalogue, self.parse_opts, self.read_opts, self.write_opts);
         Ok(EndfParser { engine })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAT: i64 = 2625;
+
+    fn list(vals: &[f64]) -> EndfValue {
+        EndfValue::List(vals.iter().map(|v| Some(EndfValue::Float(*v))).collect())
+    }
+
+    fn int_list(vals: &[i64]) -> EndfValue {
+        EndfValue::List(vals.iter().map(|v| Some(EndfValue::Int(*v))).collect())
+    }
+
+    /// Minimal MF=3 section: HEAD + TAB1 with `e.len()` points, one region.
+    fn mf3_section(mt: i64, e: &[f64], xs: &[f64]) -> EndfValue {
+        let mut s = EndfValue::new_dict();
+        s.insert("MAT", EndfValue::Int(MAT));
+        s.insert("MF", EndfValue::Int(3));
+        s.insert("MT", EndfValue::Int(mt));
+        s.insert("ZA", EndfValue::Float(26056.0));
+        s.insert("AWR", EndfValue::Float(55.454));
+        s.insert("QM", EndfValue::Float(-8.5e5));
+        s.insert("QI", EndfValue::Float(-8.5e5));
+        s.insert("LR", EndfValue::Int(0));
+        s.insert("NR", EndfValue::Int(1));
+        s.insert("NP", EndfValue::Int(e.len() as i64));
+        let mut t = EndfValue::new_dict();
+        t.insert("NBT", int_list(&[e.len() as i64]));
+        t.insert("INT", int_list(&[2]));
+        t.insert("E", list(e));
+        t.insert("xs", list(xs));
+        s.insert("xstable", t);
+        s
+    }
+
+    fn fixture() -> EndfValue {
+        let mut tpid = EndfValue::new_dict();
+        tpid.insert("TPID", EndfValue::Str("PARSER UNIT TEST".into()));
+        let mut mf0 = EndfValue::new_dict();
+        mf0.insert(0i64, tpid);
+
+        let mut mf3 = EndfValue::new_dict();
+        mf3.insert(1i64, mf3_section(1, &[1e-5, 1e6, 2e7], &[10.0, 5.5, 3.25]));
+        mf3.insert(102i64, mf3_section(102, &[1e-5, 2e7], &[0.5, 1e-4]));
+
+        let mut root = EndfValue::new_dict();
+        root.insert(0i64, mf0);
+        root.insert(3i64, mf3);
+        root
+    }
+
+    fn float_list(v: &EndfValue) -> Vec<f64> {
+        v.as_list().unwrap().iter().map(|x| x.as_ref().unwrap().as_float().unwrap()).collect()
+    }
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("endf_parser_unit_{}_{}.endf", std::process::id(), name))
+    }
+
+    // ----- MfMtSelector / SectionFilter -----
+
+    #[test]
+    fn selector_matches() {
+        assert!(MfMtSelector::Mf(3).matches(3, 1));
+        assert!(MfMtSelector::Mf(3).matches(3, 999));
+        assert!(!MfMtSelector::Mf(3).matches(4, 1));
+        assert!(MfMtSelector::MfMt(3, 1).matches(3, 1));
+        assert!(!MfMtSelector::MfMt(3, 1).matches(3, 2));
+        assert!(!MfMtSelector::MfMt(3, 1).matches(1, 3));
+    }
+
+    #[test]
+    fn filter_constructors() {
+        let ex = SectionFilter::excluding([MfMtSelector::Mf(1)]);
+        assert!(ex.include.is_none());
+        assert_eq!(ex.exclude.as_deref(), Some(&[MfMtSelector::Mf(1)][..]));
+        let inc = SectionFilter::including(vec![MfMtSelector::MfMt(3, 1), MfMtSelector::Mf(4)]);
+        assert!(inc.exclude.is_none());
+        assert_eq!(inc.include.as_ref().unwrap().len(), 2);
+        assert!(!inc.should_skip(3, 1));
+        assert!(!inc.should_skip(4, 2));
+        assert!(inc.should_skip(3, 2));
+    }
+
+    #[test]
+    fn filter_empty_include_skips_everything() {
+        let f = SectionFilter::including(Vec::<MfMtSelector>::new());
+        assert!(f.should_skip(1, 451));
+        assert!(f.should_skip(0, 0));
+    }
+
+    // ----- builder -----
+
+    #[test]
+    fn builder_accepts_all_known_formats() {
+        for fmt in ["endf6", "endf6-ext", "jendl", "pendf", "errorr"] {
+            assert!(EndfParser::builder().endf_format(fmt).build().is_ok(), "format {}", fmt);
+        }
+    }
+
+    #[test]
+    fn builder_rejects_unknown_format() {
+        let err = EndfParser::builder().endf_format("endf7").build().err().expect("should fail");
+        assert!(matches!(err, EndfError::RecipeParse { ref message } if message.contains("endf7")));
+    }
+
+    #[test]
+    fn builder_missing_recipes_dir_is_error() {
+        let dir = std::env::temp_dir().join(format!("endf_no_such_recipes_{}", std::process::id()));
+        assert!(EndfParser::builder().recipes_dir(&dir).build().is_err());
+    }
+
+    #[test]
+    fn default_parser_has_mf3_recipe() {
+        let p = EndfParser::default();
+        assert!(p.catalogue().get(3, 1).is_some());
+        assert!(p.catalogue().get(3, 102).is_some());
+    }
+
+    // ----- write -----
+
+    #[test]
+    fn write_rejects_non_dict_top_level() {
+        let p = EndfParser::new().unwrap();
+        assert!(p.write(&EndfValue::Int(1)).is_err());
+        assert!(p.write(&EndfValue::new_list()).is_err());
+    }
+
+    #[test]
+    fn write_rejects_non_dict_mf_value() {
+        let p = EndfParser::new().unwrap();
+        let mut root = EndfValue::new_dict();
+        root.insert(3i64, EndfValue::Int(5));
+        assert!(p.write(&root).is_err());
+    }
+
+    #[test]
+    fn write_empty_dict_emits_only_tend() {
+        let p = EndfParser::new().unwrap();
+        let out = p.write(&EndfValue::new_dict()).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(&lines[0][66..75], "  -1 0  0");
+    }
+
+    #[test]
+    fn write_ignores_string_keys_at_mf_and_mt_level() {
+        let p = EndfParser::new().unwrap();
+        let mut with_junk = fixture();
+        with_junk.insert("comment", EndfValue::Str("ignored".into()));
+        with_junk.get_mut(3i64).unwrap().insert("note", EndfValue::Int(1));
+        assert_eq!(p.write(&with_junk).unwrap(), p.write(&fixture()).unwrap());
+    }
+
+    #[test]
+    fn write_structure_and_control_records() {
+        let p = EndfParser::new().unwrap();
+        let out = p.write(&fixture()).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+
+        // TPID first, with MAT/MF/MT = 0.
+        assert!(lines[0].starts_with("PARSER UNIT TEST"));
+        assert_eq!(&lines[0][66..75], "   0 0  0");
+
+        let ctrl = |l: &str| l[66..75].to_string();
+        let n = lines.len();
+        assert_eq!(ctrl(lines[n - 1]), "  -1 0  0", "TEND");
+        assert_eq!(ctrl(lines[n - 2]), "   0 0  0", "MEND");
+        assert_eq!(ctrl(lines[n - 3]), "2625 0  0", "FEND uses MAT from sections");
+
+        // Each MT ends with a SEND record.
+        let sends: Vec<_> = lines.iter().filter(|l| ctrl(l) == "2625 3  0").collect();
+        assert_eq!(sends.len(), 2);
+
+        // Data lines carry line numbers by default and are 80 columns.
+        let data_line = lines.iter().find(|l| ctrl(l) == "2625 3  1").unwrap();
+        assert_eq!(data_line.len(), 80);
+        assert_eq!(&data_line[75..80], "    1");
+    }
+
+    #[test]
+    fn write_without_line_numbers() {
+        let p = EndfParser::builder().include_linenum(false).build().unwrap();
+        let out = p.write(&fixture()).unwrap();
+        let data_line = out.lines().find(|l| &l[66..75] == "2625 3  1").unwrap();
+        assert_eq!(data_line.len(), 75);
+    }
+
+    #[test]
+    fn write_raw_string_section_verbatim() {
+        let p = EndfParser::new().unwrap();
+        let raw = format!("{:<66}{:>4}{:>2}{:>3}{:>5}", " 1.000000+0 2.000000+0", 2625, 99, 1, 1);
+        let mut mf99 = EndfValue::new_dict();
+        mf99.insert(1i64, EndfValue::Str(raw.clone()));
+        let mut root = fixture();
+        root.insert(99i64, mf99);
+        let out = p.write(&root).unwrap();
+        assert!(out.lines().any(|l| l == raw));
+    }
+
+    #[test]
+    fn write_filtered_excluding_everything_drops_mend() {
+        let p = EndfParser::new().unwrap();
+        let f = SectionFilter::excluding([MfMtSelector::Mf(0), MfMtSelector::Mf(3)]);
+        let out = p.write_filtered(&fixture(), &f).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 1, "only TEND expected, got:\n{}", out);
+    }
+
+    // ----- parse -----
+
+    #[test]
+    fn parse_empty_input_is_error() {
+        let p = EndfParser::new().unwrap();
+        assert!(p.parse("").is_err());
+    }
+
+    #[test]
+    fn parse_garbage_is_error() {
+        let p = EndfParser::new().unwrap();
+        assert!(p.parse("this is not an ENDF file").is_err());
+    }
+
+    #[test]
+    fn write_then_parse_roundtrip() {
+        let p = EndfParser::new().unwrap();
+        let text = p.write(&fixture()).unwrap();
+        let parsed = p.parse(&text).unwrap();
+
+        let s = parsed.get_path("3/1").unwrap();
+        assert_eq!(s.get("MAT").unwrap().as_int(), Some(MAT));
+        assert_eq!(s.get("ZA").unwrap().as_float(), Some(26056.0));
+        assert_eq!(s.get("AWR").unwrap().as_float(), Some(55.454));
+        assert_eq!(s.get("QM").unwrap().as_float(), Some(-8.5e5));
+        // NR/NP are implied by the table lengths and are not stored.
+        assert!(s.get("NP").is_none() && s.get("NR").is_none());
+        assert_eq!(s.get_path("xstable/NBT").unwrap().as_list().unwrap().len(), 1);
+        assert_eq!(float_list(s.get_path("xstable/E").unwrap()), vec![1e-5, 1e6, 2e7]);
+        assert_eq!(float_list(s.get_path("xstable/xs").unwrap()), vec![10.0, 5.5, 3.25]);
+
+        let s102 = parsed.get_path("3/102").unwrap();
+        assert_eq!(float_list(s102.get_path("xstable/xs").unwrap()), vec![0.5, 1e-4]);
+
+        // Writing the parsed data again yields identical text.
+        assert_eq!(p.write(&parsed).unwrap(), text);
+    }
+
+    #[test]
+    fn parse_keeps_section_order_sorted_by_mf_mt() {
+        let p = EndfParser::new().unwrap();
+        let parsed = p.parse(&p.write(&fixture()).unwrap()).unwrap();
+        let mfs: Vec<_> = parsed.as_dict().unwrap().keys().cloned().collect();
+        assert_eq!(mfs, vec![EndfKey::Int(0), EndfKey::Int(3)]);
+        let mts: Vec<_> = parsed.get(3i64).unwrap().as_dict().unwrap().keys().cloned().collect();
+        assert_eq!(mts, vec![EndfKey::Int(1), EndfKey::Int(102)]);
+    }
+
+    #[test]
+    fn parse_section_without_recipe_is_raw_string() {
+        let p = EndfParser::new().unwrap();
+        assert!(p.catalogue().get(99, 1).is_none(), "test assumes no MF99 recipe");
+        let raw = format!("{:<66}{:>4}{:>2}{:>3}{:>5}", " 1.000000+0 2.000000+0", 2625, 99, 1, 1);
+        let mut mf99 = EndfValue::new_dict();
+        mf99.insert(1i64, EndfValue::Str(raw.clone()));
+        let mut root = fixture();
+        root.insert(99i64, mf99);
+
+        let parsed = p.parse(&p.write(&root).unwrap()).unwrap();
+        assert_eq!(parsed.get_path("99/1").unwrap().as_str(), Some(raw.as_str()));
+        assert!(parsed.get_path("3/1").unwrap().is_dict());
+    }
+
+    #[test]
+    fn parse_filtered_skipped_section_writes_back_identically() {
+        let p = EndfParser::new().unwrap();
+        let text = p.write(&fixture()).unwrap();
+        let f = SectionFilter::excluding([MfMtSelector::MfMt(3, 102)]);
+        let parsed = p.parse_filtered(&text, &f).unwrap();
+        assert!(parsed.get_path("3/102").unwrap().as_str().is_some());
+        assert!(parsed.get_path("3/1").unwrap().is_dict());
+        assert_eq!(p.write(&parsed).unwrap(), text);
+    }
+
+    #[test]
+    fn modified_value_survives_roundtrip() {
+        let p = EndfParser::new().unwrap();
+        let mut parsed = p.parse(&p.write(&fixture()).unwrap()).unwrap();
+        parsed.set_path("3/1/QM", EndfValue::Float(1.25e6));
+        let reparsed = p.parse(&p.write(&parsed).unwrap()).unwrap();
+        assert_eq!(reparsed.get_path("3/1/QM").unwrap().as_float(), Some(1.25e6));
+    }
+
+    // ----- file I/O -----
+
+    #[test]
+    fn write_file_and_parse_file() {
+        let p = EndfParser::new().unwrap();
+        let path = temp_path("io");
+        let _ = std::fs::remove_file(&path);
+        p.write_file(&path, &fixture()).unwrap();
+        let parsed = p.parse_file(&path).unwrap();
+        assert_eq!(parsed.get_path("3/1/xstable/E").unwrap().as_list().unwrap().len(), 3);
+
+        let filtered = p
+            .parse_file_filtered(&path, &SectionFilter::including([MfMtSelector::MfMt(3, 1)]))
+            .unwrap();
+        assert!(filtered.get_path("3/1").unwrap().is_dict());
+        assert!(filtered.get_path("3/102").unwrap().as_str().is_some());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn write_file_filtered_refuses_existing_and_overwrite_replaces() {
+        let p = EndfParser::new().unwrap();
+        let path = temp_path("filtered");
+        std::fs::write(&path, "old").unwrap();
+        // Keep MF0 so the output still has a TPID line and can be re-parsed.
+        let f = SectionFilter::including([MfMtSelector::Mf(0), MfMtSelector::MfMt(3, 1)]);
+
+        let err = p.write_file_filtered(&path, &fixture(), &f).unwrap_err();
+        assert!(matches!(err, EndfError::FileExists { .. }));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+
+        p.write_file_filtered_overwrite(&path, &fixture(), &f).unwrap();
+        let parsed = p.parse_file(&path).unwrap();
+        assert!(parsed.get_path("3/1").is_some());
+        assert!(parsed.get_path("3/102").is_none());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn parse_file_missing_is_io_error() {
+        let p = EndfParser::new().unwrap();
+        let err = p.parse_file(&temp_path("does_not_exist")).unwrap_err();
+        assert!(matches!(err, EndfError::Io(_)));
+    }
+
+    /// The tape header's MAT field holds the tape number; SEND/FEND records
+    /// must use the material number from the material sections instead.
+    #[test]
+    fn write_ignores_tpid_tape_number_for_mat() {
+        let p = EndfParser::new().unwrap();
+        let mut data = p.parse(&p.write(&fixture()).unwrap()).unwrap();
+        data.set_path("0/0/MAT", EndfValue::Int(1));
+        let text = p.write(&data).unwrap();
+        assert!(text.lines().next().unwrap().ends_with("   1 0  0"), "TPID keeps tape number");
+        assert!(text.lines().any(|l| &l[66..75] == "2625 3  0"), "SEND uses material MAT");
+        let back = p.parse(&text).expect("written output must be re-parseable");
+        assert_eq!(back.get_path("0/0/MAT").unwrap().as_int(), Some(1));
+    }
+
+    #[test]
+    fn parse_and_write_non_ascii_description() {
+        // Accented names in TEXT records must not shift columns or panic.
+        let p = EndfParser::new().unwrap();
+        let mut data = fixture();
+        data.set_path("0/0/TPID", EndfValue::Str("Tape by J. Müller and Å. Ångström".into()));
+        let text = p.write(&data).unwrap();
+        let back = p.parse(&text).unwrap();
+        let tpid = back.get_path("0/0/TAPEDESCR").unwrap().as_str().unwrap();
+        assert_eq!(tpid.trim_end(), "Tape by J. Müller and Å. Ångström");
+        assert_eq!(back.get_path("3/1/ZA").unwrap().as_float(), Some(26056.0));
     }
 }

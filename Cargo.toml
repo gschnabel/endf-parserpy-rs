@@ -7,5 +7,10 @@ members = [
 ]
 resolver = "2"
 
+# Single version for every crate in the workspace; crates inherit it with
+# `version.workspace = true`. Release tags use the same number (vX.Y.Z).
+[workspace.package]
+version = "0.3.0"
+
 [profile.release]
 debug = true

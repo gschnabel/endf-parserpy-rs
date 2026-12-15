@@ -3,37 +3,37 @@ use pyo3::types::{PyDict, PyList};
 use endf::value::{EndfKey, EndfValue};
 
 /// Convert an EndfValue to a Python object.
-pub fn endf_value_to_py(py: Python<'_>, val: &EndfValue) -> PyResult<PyObject> {
+pub fn endf_value_to_py(py: Python<'_>, val: &EndfValue) -> PyResult<Py<PyAny>> {
     match val {
-        EndfValue::Int(v) => Ok(v.into_py(py)),
-        EndfValue::Float(v) | EndfValue::PreservedFloat(v, _) => Ok(v.into_py(py)),
-        EndfValue::Str(s) => Ok(s.into_py(py)),
+        EndfValue::Int(v) => Ok(v.into_pyobject(py)?.into_any().unbind()),
+        EndfValue::Float(v) | EndfValue::PreservedFloat(v, _) => Ok(v.into_pyobject(py)?.into_any().unbind()),
+        EndfValue::Str(s) => Ok(s.into_pyobject(py)?.into_any().unbind()),
         EndfValue::Dict(d) => {
-            let dict = PyDict::new_bound(py);
+            let dict = PyDict::new(py);
             for (k, v) in d {
                 let py_key = endf_key_to_py(py, k)?;
                 let py_val = endf_value_to_py(py, v)?;
                 dict.set_item(py_key, py_val)?;
             }
-            Ok(dict.into_py(py))
+            Ok(dict.into_any().unbind())
         }
         EndfValue::List(l) => {
-            let list = PyList::empty_bound(py);
+            let list = PyList::empty(py);
             for item in l {
                 match item {
                     Some(v) => list.append(endf_value_to_py(py, v)?)?,
                     None => list.append(py.None())?,
                 }
             }
-            Ok(list.into_py(py))
+            Ok(list.into_any().unbind())
         }
     }
 }
 
-fn endf_key_to_py(py: Python<'_>, key: &EndfKey) -> PyResult<PyObject> {
+fn endf_key_to_py(py: Python<'_>, key: &EndfKey) -> PyResult<Py<PyAny>> {
     match key {
-        EndfKey::Int(v) => Ok(v.into_py(py)),
-        EndfKey::Str(s) => Ok(s.into_py(py)),
+        EndfKey::Int(v) => Ok(v.into_pyobject(py)?.into_any().unbind()),
+        EndfKey::Str(s) => Ok(s.into_pyobject(py)?.into_any().unbind()),
     }
 }
 
@@ -45,7 +45,7 @@ pub fn py_to_endf_value(obj: &Bound<'_, PyAny>) -> PyResult<EndfValue> {
         Ok(EndfValue::Float(v))
     } else if let Ok(v) = obj.extract::<String>() {
         Ok(EndfValue::Str(v))
-    } else if let Ok(dict) = obj.downcast::<PyDict>() {
+    } else if let Ok(dict) = obj.cast::<PyDict>() {
         // Always convert Python dicts to EndfValue::Dict.
         // The interpreter stores all data (including table body sections
         // with NBT/INT/x/y) as Dict, never as Table. The Table type is
@@ -58,7 +58,7 @@ pub fn py_to_endf_value(obj: &Bound<'_, PyAny>) -> PyResult<EndfValue> {
             map.insert(key, val);
         }
         Ok(EndfValue::Dict(map))
-    } else if let Ok(list) = obj.downcast::<PyList>() {
+    } else if let Ok(list) = obj.cast::<PyList>() {
         let mut items = Vec::new();
         for item in list.iter() {
             if item.is_none() {

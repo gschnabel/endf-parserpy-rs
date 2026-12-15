@@ -1,3 +1,5 @@
+//! Floating-point values that can keep their original ENDF field string.
+
 use std::fmt;
 
 /// A floating-point value that optionally preserves the original ENDF field string.
@@ -71,5 +73,67 @@ impl fmt::Display for EndfFloat {
         } else {
             write!(f, "{}", self.value)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn constructors_and_accessors() {
+        let a = EndfFloat::new(1.5, Some(" 1.500000+0".into()));
+        assert_eq!(a.value(), 1.5);
+        assert_eq!(a.original_string(), Some(" 1.500000+0"));
+
+        let b = EndfFloat::from_value(2.0);
+        assert_eq!(b.value(), 2.0);
+        assert_eq!(b.original_string(), None);
+
+        let c: EndfFloat = 3.0.into();
+        assert_eq!(c.value(), 3.0);
+        assert!(c.original_string().is_none());
+
+        let f: f64 = EndfFloat::new(4.5, Some("4.5".into())).into();
+        assert_eq!(f, 4.5);
+    }
+
+    #[test]
+    fn equality_ignores_original_string() {
+        let a = EndfFloat::new(1.0, Some("1.0".into()));
+        let b = EndfFloat::new(1.0, Some(" 1.000000+0".into()));
+        let c = EndfFloat::from_value(1.0);
+        assert_eq!(a, b);
+        assert_eq!(a, c);
+        assert_ne!(a, EndfFloat::from_value(1.0000001));
+        assert_eq!(a, 1.0);
+        assert!(a != 2.0);
+    }
+
+    #[test]
+    fn nan_is_not_equal_to_itself() {
+        let n = EndfFloat::from_value(f64::NAN);
+        assert_ne!(n.clone(), n);
+        assert_eq!(n.partial_cmp(&n), None);
+    }
+
+    #[test]
+    fn ordering() {
+        let a = EndfFloat::from_value(1.0);
+        let b = EndfFloat::from_value(2.0);
+        assert!(a < b);
+        assert!(b > a);
+        assert_eq!(a.partial_cmp(&a.clone()), Some(Ordering::Equal));
+        assert!(a < 1.5);
+        assert!(b > 1.5);
+        assert_eq!(a.partial_cmp(&f64::NAN), None);
+    }
+
+    #[test]
+    fn display_prefers_original_string() {
+        assert_eq!(EndfFloat::new(1.5, Some(" 1.5-0".into())).to_string(), " 1.5-0");
+        assert_eq!(EndfFloat::from_value(1.5).to_string(), "1.5");
+        assert_eq!(EndfFloat::from_value(-0.25).to_string(), "-0.25");
     }
 }

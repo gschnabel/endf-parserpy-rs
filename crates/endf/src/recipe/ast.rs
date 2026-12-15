@@ -209,3 +209,32 @@ pub enum CmpOp {
     Le,
     Ge,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ext_var_name_simple_is_scalar() {
+        let v = ExtVarName::simple("ZA");
+        assert_eq!(v.name, "ZA");
+        assert!(v.indices.is_empty());
+        assert!(v.is_scalar());
+    }
+
+    #[test]
+    fn ext_var_name_with_indices_is_not_scalar() {
+        let v = ExtVarName::with_indices("E", vec![Expr::Number(1.0)]);
+        assert_eq!(v.name, "E");
+        assert_eq!(v.indices.len(), 1);
+        assert!(!v.is_scalar());
+        assert!(ExtVarName::with_indices("E", vec![]).is_scalar());
+    }
+
+    #[test]
+    fn cmp_op_equality() {
+        assert_eq!(CmpOp::Le, CmpOp::Le);
+        assert_ne!(CmpOp::Lt, CmpOp::Le);
+        assert_ne!(CmpOp::Eq, CmpOp::Ne);
+    }
+}

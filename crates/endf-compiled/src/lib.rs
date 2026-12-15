@@ -176,18 +176,19 @@ fn make_container(parse_opts: &ParseOpts) -> EndfValue {
 /// For Dict: inserts with EndfKey::Int(idx). For List: grows the list to
 /// accommodate `idx` (used as a direct positional index, no offset) and
 /// sets `list[idx] = Some(value)`.
-fn insert_indexed(container: &mut EndfValue, idx: i64, value: EndfValue) {
+fn insert_indexed(container: &mut EndfValue, idx: i64, value: EndfValue) -> EndfResult<()> {
     match container {
         EndfValue::Dict(ref mut d) => {
             d.insert(EndfKey::Int(idx), value);
         }
         EndfValue::List(ref mut l) => {
-            let uidx = idx as usize;
+            let uidx = endf::value::list_position(idx)?;
             while l.len() <= uidx { l.push(None); }
             l[uidx] = Some(value);
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// Check if an indexed container has a value at `idx`. Auto-detects.
@@ -260,8 +261,7 @@ pub fn write_mf0_mt0(
     {
         let mut _text = String::new();
         _text.push_str(&match data.get("TAPEDESCR") { Some(EndfValue::Str(s)) => s.clone(), _ => String::new() });
-        while _text.len() < 66 { _text.push(' '); }
-        if _text.len() > 66 { _text.truncate(66); }
+        let _text = records::fit_width(&_text, 66);
         lines.push(write_text(&TextRecord { text: _text }, &ctrl, write_opts));
     }
     Ok(lines)
@@ -408,19 +408,19 @@ pub fn parse_mf1_mt451(
     {
         let (text_rec, _ctrl) = records::read_text(lines.get(ofs).ok_or(EndfError::UnexpectedEndOfInput { line: ofs })?, read_opts)?;
         ofs += 1;
-        result.insert("ZSYMAM", EndfValue::Str(text_rec.text[0..11.min(text_rec.text.len())].to_string()));
-        result.insert("ALAB", EndfValue::Str(text_rec.text[11..22.min(text_rec.text.len())].to_string()));
-        result.insert("EDATE", EndfValue::Str(text_rec.text[22..32.min(text_rec.text.len())].to_string()));
-        result.insert("AUTH", EndfValue::Str(text_rec.text[33..66.min(text_rec.text.len())].to_string()));
+        result.insert("ZSYMAM", EndfValue::Str(records::columns(&text_rec.text, 0, 11).to_string()));
+        result.insert("ALAB", EndfValue::Str(records::columns(&text_rec.text, 11, 22).to_string()));
+        result.insert("EDATE", EndfValue::Str(records::columns(&text_rec.text, 22, 32).to_string()));
+        result.insert("AUTH", EndfValue::Str(records::columns(&text_rec.text, 33, 66).to_string()));
     }
     // TEXT record
     {
         let (text_rec, _ctrl) = records::read_text(lines.get(ofs).ok_or(EndfError::UnexpectedEndOfInput { line: ofs })?, read_opts)?;
         ofs += 1;
-        result.insert("REF", EndfValue::Str(text_rec.text[1..22.min(text_rec.text.len())].to_string()));
-        result.insert("DDATE", EndfValue::Str(text_rec.text[22..32.min(text_rec.text.len())].to_string()));
-        result.insert("RDATE", EndfValue::Str(text_rec.text[33..43.min(text_rec.text.len())].to_string()));
-        result.insert("ENDATE", EndfValue::Str(text_rec.text[55..63.min(text_rec.text.len())].to_string()));
+        result.insert("REF", EndfValue::Str(records::columns(&text_rec.text, 1, 22).to_string()));
+        result.insert("DDATE", EndfValue::Str(records::columns(&text_rec.text, 22, 32).to_string()));
+        result.insert("RDATE", EndfValue::Str(records::columns(&text_rec.text, 33, 43).to_string()));
+        result.insert("ENDATE", EndfValue::Str(records::columns(&text_rec.text, 55, 63).to_string()));
     }
     for var_i_loop_ in (1_f64 as i64)..=(3_f64 as i64) {
         var_i = var_i_loop_ as f64;
@@ -433,7 +433,7 @@ pub fn parse_mf1_mt451(
             }
             {
                 let _scope = result.get_mut("HSUB").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Str(text_rec.text.clone()));
+                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Str(text_rec.text.clone()))?;
             }
         }
     }
@@ -448,7 +448,7 @@ pub fn parse_mf1_mt451(
             }
             {
                 let _scope = result.get_mut("DESCRIPTION").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Str(text_rec.text.clone()));
+                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Str(text_rec.text.clone()))?;
             }
         }
     }
@@ -463,7 +463,7 @@ pub fn parse_mf1_mt451(
             }
             {
                 let _scope = result.get_mut("MFx").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(dir_rec.l1 as i64));
+                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(dir_rec.l1 as i64))?;
             }
             var_mfx = dir_rec.l1 as f64;
             if !result.contains_key("MTx") {
@@ -471,7 +471,7 @@ pub fn parse_mf1_mt451(
             }
             {
                 let _scope = result.get_mut("MTx").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(dir_rec.l2 as i64));
+                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(dir_rec.l2 as i64))?;
             }
             var_mtx = dir_rec.l2 as f64;
             if !result.contains_key("NCx") {
@@ -479,7 +479,7 @@ pub fn parse_mf1_mt451(
             }
             {
                 let _scope = result.get_mut("NCx").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(dir_rec.n1 as i64));
+                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(dir_rec.n1 as i64))?;
             }
             var_ncx = dir_rec.n1 as f64;
             if !result.contains_key("MOD") {
@@ -487,7 +487,7 @@ pub fn parse_mf1_mt451(
             }
             {
                 let _scope = result.get_mut("MOD").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(dir_rec.n2 as i64));
+                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(dir_rec.n2 as i64))?;
             }
             var_mod = dir_rec.n2 as f64;
         }
@@ -519,8 +519,7 @@ pub fn write_mf1_mt451(
         _text.push_str(&format!("{:<width$}", match data.get("EDATE") { Some(EndfValue::Str(s)) => s.clone(), _ => String::new() }, width = 10));
         _text.push_str(&" ".repeat(1));
         _text.push_str(&format!("{:<width$}", match data.get("AUTH") { Some(EndfValue::Str(s)) => s.clone(), _ => String::new() }, width = 33));
-        while _text.len() < 66 { _text.push(' '); }
-        if _text.len() > 66 { _text.truncate(66); }
+        let _text = records::fit_width(&_text, 66);
         lines.push(write_text(&TextRecord { text: _text }, &ctrl, write_opts));
     }
     // Write TEXT
@@ -534,8 +533,7 @@ pub fn write_mf1_mt451(
         _text.push_str(&" ".repeat(12));
         _text.push_str(&format!("{:<width$}", match data.get("ENDATE") { Some(EndfValue::Str(s)) => s.clone(), _ => String::new() }, width = 8));
         _text.push_str(&" ".repeat(3));
-        while _text.len() < 66 { _text.push(' '); }
-        if _text.len() > 66 { _text.truncate(66); }
+        let _text = records::fit_width(&_text, 66);
         lines.push(write_text(&TextRecord { text: _text }, &ctrl, write_opts));
     }
     for _i_i in (1_f64 as i64)..=(3_f64 as i64) {
@@ -543,8 +541,7 @@ pub fn write_mf1_mt451(
         {
             let mut _text = String::new();
             _text.push_str(&match data.get("HSUB").and_then(|d| get_indexed(d, _i_i as f64 as i64)) { Some(EndfValue::Str(s)) => s.clone(), _ => String::new() });
-            while _text.len() < 66 { _text.push(' '); }
-            if _text.len() > 66 { _text.truncate(66); }
+            let _text = records::fit_width(&_text, 66);
             lines.push(write_text(&TextRecord { text: _text }, &ctrl, write_opts));
         }
     }
@@ -553,8 +550,7 @@ pub fn write_mf1_mt451(
         {
             let mut _text = String::new();
             _text.push_str(&match data.get("DESCRIPTION").and_then(|d| get_indexed(d, _i_i as f64 as i64)) { Some(EndfValue::Str(s)) => s.clone(), _ => String::new() });
-            while _text.len() < 66 { _text.push(' '); }
-            if _text.len() > 66 { _text.truncate(66); }
+            let _text = records::fit_width(&_text, 66);
             lines.push(write_text(&TextRecord { text: _text }, &ctrl, write_opts));
         }
     }
@@ -626,7 +622,7 @@ pub fn parse_mf1_mt452(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -670,7 +666,7 @@ pub fn parse_mf1_mt452(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("C").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -704,8 +700,8 @@ pub fn parse_mf1_mt452(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -819,7 +815,7 @@ pub fn parse_mf1_mt455(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -863,7 +859,7 @@ pub fn parse_mf1_mt455(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("lambda").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -896,8 +892,8 @@ pub fn parse_mf1_mt455(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -914,7 +910,7 @@ pub fn parse_mf1_mt455(
             let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref, read_opts);
             ofs += 1;
-            let _nr = cont.n1 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
             ofs += _body_end;
@@ -954,7 +950,7 @@ pub fn parse_mf1_mt455(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -970,7 +966,7 @@ pub fn parse_mf1_mt455(
                 }
                 {
                     let _scope = result.get_mut("E").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 if !values_match(0_f64, cont.l1 as f64, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -1001,18 +997,18 @@ pub fn parse_mf1_mt455(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("lambda").unwrap();
-                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                     let _val = vals[vi];
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("alpha").unwrap();
-                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -1046,8 +1042,8 @@ pub fn parse_mf1_mt455(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -1065,7 +1061,7 @@ pub fn parse_mf1_mt455(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -1109,7 +1105,7 @@ pub fn parse_mf1_mt455(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("lambda").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -1121,7 +1117,7 @@ pub fn parse_mf1_mt455(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -1170,7 +1166,7 @@ pub fn parse_mf1_mt455(
             let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref, read_opts);
             ofs += 1;
-            let _nr = cont.n1 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
             ofs += _body_end;
@@ -1210,7 +1206,7 @@ pub fn parse_mf1_mt455(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -1252,18 +1248,18 @@ pub fn parse_mf1_mt455(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("lambda").unwrap();
-                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                     let _val = vals[vi];
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("alpha").unwrap();
-                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -1276,7 +1272,7 @@ pub fn parse_mf1_mt455(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -1320,7 +1316,7 @@ pub fn parse_mf1_mt455(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("nubar_d").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -1520,8 +1516,8 @@ pub fn parse_mf1_mt456(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -1539,7 +1535,7 @@ pub fn parse_mf1_mt456(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -1764,7 +1760,7 @@ pub fn parse_mf1_mt458(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -1922,7 +1918,7 @@ pub fn parse_mf1_mt458(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -1979,126 +1975,126 @@ pub fn parse_mf1_mt458(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_EFR").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_EFR").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_ENP").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_ENP").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_END").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_END").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_EGP").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_EGP").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_EGD").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_EGD").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_EB").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_EB").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_ENU").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_ENU").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_ER").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_ER").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("c_ET").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dc_ET").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -2136,7 +2132,7 @@ pub fn parse_mf1_mt458(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -2282,18 +2278,18 @@ pub fn parse_mf1_mt458(
                 }
                 {
                     let _scope = result.get_mut("LDRV").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                 }
                 if !result.contains_key("IFC") {
                     result.insert("IFC", make_container(parse_opts));
                 }
                 {
                     let _scope = result.get_mut("IFC").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                 }
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -2308,7 +2304,7 @@ pub fn parse_mf1_mt458(
                 }
                 {
                     let _scope = result.get_mut("fiscomp").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, tab_section);
+                    insert_indexed(_scope, var_k as f64 as i64, tab_section)?;
                 }
             }
         }
@@ -2516,7 +2512,7 @@ pub fn parse_mf1_mt460(
                 }
                 {
                     let _scope = result.get_mut("E").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
                 }
                 if !values_match(0_f64, cont.c2, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -2531,8 +2527,8 @@ pub fn parse_mf1_mt460(
                     }
                 }
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -2547,7 +2543,7 @@ pub fn parse_mf1_mt460(
                 }
                 {
                     let _scope = result.get_mut("table").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, tab_section);
+                    insert_indexed(_scope, var_i as f64 as i64, tab_section)?;
                 }
             }
         }
@@ -2587,7 +2583,7 @@ pub fn parse_mf1_mt460(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -2631,7 +2627,7 @@ pub fn parse_mf1_mt460(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("lambda").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -2966,8 +2962,8 @@ pub fn parse_mf2_mt151(
                                         }
                                     }
 
-                                    let _nr = cont.n1 as usize;
-                                    let _np = cont.n2 as usize;
+                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                    let _np = records::read_count(cont.n2, "N2")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                     ofs += _body_consumed;
@@ -3055,7 +3051,7 @@ pub fn parse_mf2_mt151(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -3090,42 +3086,42 @@ pub fn parse_mf2_mt151(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("ER").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("AJ").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GT").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GN").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GG").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GF").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -3136,7 +3132,7 @@ pub fn parse_mf2_mt151(
                                     }
                                     {
                                         let _scope = result.get_mut("l_group").unwrap();
-                                        insert_indexed(_scope, var_m as f64 as i64, section_l_group);
+                                        insert_indexed(_scope, var_m as f64 as i64, section_l_group)?;
                                     }
                                 }
                             }
@@ -3170,8 +3166,8 @@ pub fn parse_mf2_mt151(
                                         }
                                     }
 
-                                    let _nr = cont.n1 as usize;
-                                    let _np = cont.n2 as usize;
+                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                    let _np = records::read_count(cont.n2, "N2")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                     ofs += _body_consumed;
@@ -3247,7 +3243,7 @@ pub fn parse_mf2_mt151(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -3285,42 +3281,42 @@ pub fn parse_mf2_mt151(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("ER").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("AJ").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GN").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GG").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GFA").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GFB").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -3331,7 +3327,7 @@ pub fn parse_mf2_mt151(
                                     }
                                     {
                                         let _scope = result.get_mut("l_group").unwrap();
-                                        insert_indexed(_scope, var_m as f64 as i64, section_l_group);
+                                        insert_indexed(_scope, var_m as f64 as i64, section_l_group)?;
                                     }
                                 }
                             }
@@ -3365,8 +3361,8 @@ pub fn parse_mf2_mt151(
                                         }
                                     }
 
-                                    let _nr = cont.n1 as usize;
-                                    let _np = cont.n2 as usize;
+                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                    let _np = records::read_count(cont.n2, "N2")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                     ofs += _body_consumed;
@@ -3485,7 +3481,7 @@ pub fn parse_mf2_mt151(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -3521,7 +3517,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("AT").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3534,7 +3530,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("BT").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3547,7 +3543,7 @@ pub fn parse_mf2_mt151(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -3583,7 +3579,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("AT").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3596,7 +3592,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("BT").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3609,7 +3605,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("AC").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3622,7 +3618,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("BC").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3635,7 +3631,7 @@ pub fn parse_mf2_mt151(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -3671,7 +3667,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("AT").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3684,7 +3680,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("BT").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3697,7 +3693,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("AF").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3710,7 +3706,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("BF").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3723,7 +3719,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("AC").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3736,7 +3732,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("BC").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -3794,7 +3790,7 @@ pub fn parse_mf2_mt151(
                                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                                 ofs += 1;
-                                                let _npl = cont.n1 as usize;
+                                                let _npl = records::read_count(cont.n1, "N1")?;
                                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                                 ofs += _body_end;
@@ -3844,84 +3840,84 @@ pub fn parse_mf2_mt151(
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("DET").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("DWT").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GRT").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GIT").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("DEF").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("DWF").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GRF").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GIF").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("DEC").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("DWC").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GRC").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GIC").unwrap();
-                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                 }
@@ -3932,7 +3928,7 @@ pub fn parse_mf2_mt151(
                                             }
                                             {
                                                 let _scope = result.get_mut("j_group").unwrap();
-                                                insert_indexed(_scope, var_n as f64 as i64, section_j_group);
+                                                insert_indexed(_scope, var_n as f64 as i64, section_j_group)?;
                                             }
                                         }
                                     }
@@ -3942,7 +3938,7 @@ pub fn parse_mf2_mt151(
                                     }
                                     {
                                         let _scope = result.get_mut("l_group").unwrap();
-                                        insert_indexed(_scope, var_m as f64 as i64, section_l_group);
+                                        insert_indexed(_scope, var_m as f64 as i64, section_l_group)?;
                                     }
                                 }
                             }
@@ -3979,7 +3975,7 @@ pub fn parse_mf2_mt151(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -4030,84 +4026,84 @@ pub fn parse_mf2_mt151(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("MA").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("MB").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("ZA").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("ZB").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("IA").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("IB").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Q").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("PNT").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("SHF").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("MT").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("PA").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("PB").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -4125,7 +4121,7 @@ pub fn parse_mf2_mt151(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -4160,42 +4156,42 @@ pub fn parse_mf2_mt151(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("PPI").unwrap();
-                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("L").unwrap();
-                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("SCH").unwrap();
-                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("BND").unwrap();
-                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("APE").unwrap();
-                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("APT").unwrap();
-                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -4230,7 +4226,7 @@ pub fn parse_mf2_mt151(
                                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                             ofs += 1;
-                                            let _npl = cont.n1 as usize;
+                                            let _npl = records::read_count(cont.n1, "N1")?;
                                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                             ofs += _body_end;
@@ -4271,7 +4267,7 @@ pub fn parse_mf2_mt151(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("ER").unwrap();
-                                                    insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                                 if (1_f64 as i64) <= (var_nch as f64 as i64) {
@@ -4283,9 +4279,9 @@ pub fn parse_mf2_mt151(
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GAM").unwrap();
-                                                        if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                                        if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                                         let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                                        insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                 }
@@ -4308,7 +4304,7 @@ pub fn parse_mf2_mt151(
                                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                             ofs += 1;
-                                            let _npl = cont.n1 as usize;
+                                            let _npl = records::read_count(cont.n1, "N1")?;
                                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                             ofs += _body_end;
@@ -4443,8 +4439,8 @@ pub fn parse_mf2_mt151(
                                                         }
                                                     }
 
-                                                    let _nr = cont.n1 as usize;
-                                                    let _np = cont.n2 as usize;
+                                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                                    let _np = records::read_count(cont.n2, "N2")?;
                                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                                     ofs += _body_consumed;
@@ -4459,7 +4455,7 @@ pub fn parse_mf2_mt151(
                                                     }
                                                     {
                                                         let _scope = result.get_mut("real_part").unwrap();
-                                                        insert_indexed(_scope, var_n as f64 as i64, tab_section);
+                                                        insert_indexed(_scope, var_n as f64 as i64, tab_section)?;
                                                     }
                                                 }
                                                 // TAB1 record
@@ -4490,8 +4486,8 @@ pub fn parse_mf2_mt151(
                                                         }
                                                     }
 
-                                                    let _nr = cont.n1 as usize;
-                                                    let _np = cont.n2 as usize;
+                                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                                    let _np = records::read_count(cont.n2, "N2")?;
                                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                                     ofs += _body_consumed;
@@ -4506,7 +4502,7 @@ pub fn parse_mf2_mt151(
                                                     }
                                                     {
                                                         let _scope = result.get_mut("imag_part").unwrap();
-                                                        insert_indexed(_scope, var_n as f64 as i64, tab_section);
+                                                        insert_indexed(_scope, var_n as f64 as i64, tab_section)?;
                                                     }
                                                 }
                                             } else if (var_lbk as f64 as i64) == (2_f64 as i64) {
@@ -4517,7 +4513,7 @@ pub fn parse_mf2_mt151(
                                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                                     ofs += 1;
-                                                    let _npl = cont.n1 as usize;
+                                                    let _npl = records::read_count(cont.n1, "N1")?;
                                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                                     ofs += _body_end;
@@ -4581,7 +4577,7 @@ pub fn parse_mf2_mt151(
                                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                                     ofs += 1;
-                                                    let _npl = cont.n1 as usize;
+                                                    let _npl = records::read_count(cont.n1, "N1")?;
                                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                                     ofs += _body_end;
@@ -4640,7 +4636,7 @@ pub fn parse_mf2_mt151(
                                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                                 ofs += 1;
-                                                let _npl = cont.n1 as usize;
+                                                let _npl = records::read_count(cont.n1, "N1")?;
                                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                                 ofs += _body_end;
@@ -4739,8 +4735,8 @@ pub fn parse_mf2_mt151(
                                                         }
                                                     }
 
-                                                    let _nr = cont.n1 as usize;
-                                                    let _np = cont.n2 as usize;
+                                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                                    let _np = records::read_count(cont.n2, "N2")?;
                                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                                     ofs += _body_consumed;
@@ -4755,7 +4751,7 @@ pub fn parse_mf2_mt151(
                                                     }
                                                     {
                                                         let _scope = result.get_mut("real_part").unwrap();
-                                                        insert_indexed(_scope, var_n as f64 as i64, tab_section);
+                                                        insert_indexed(_scope, var_n as f64 as i64, tab_section)?;
                                                     }
                                                 }
                                                 // TAB1 record
@@ -4786,8 +4782,8 @@ pub fn parse_mf2_mt151(
                                                         }
                                                     }
 
-                                                    let _nr = cont.n1 as usize;
-                                                    let _np = cont.n2 as usize;
+                                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                                    let _np = records::read_count(cont.n2, "N2")?;
                                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                                     ofs += _body_consumed;
@@ -4802,7 +4798,7 @@ pub fn parse_mf2_mt151(
                                                     }
                                                     {
                                                         let _scope = result.get_mut("imag_part").unwrap();
-                                                        insert_indexed(_scope, var_n as f64 as i64, tab_section);
+                                                        insert_indexed(_scope, var_n as f64 as i64, tab_section)?;
                                                     }
                                                 }
                                             }
@@ -4814,7 +4810,7 @@ pub fn parse_mf2_mt151(
                                     }
                                     {
                                         let _scope = result.get_mut("j_group").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, section_j_group);
+                                        insert_indexed(_scope, var_k as f64 as i64, section_j_group)?;
                                     }
                                 }
                             }
@@ -4850,8 +4846,8 @@ pub fn parse_mf2_mt151(
                                         }
                                     }
 
-                                    let _nr = cont.n1 as usize;
-                                    let _np = cont.n2 as usize;
+                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                    let _np = records::read_count(cont.n2, "N2")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                     ofs += _body_consumed;
@@ -4933,7 +4929,7 @@ pub fn parse_mf2_mt151(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -4973,35 +4969,35 @@ pub fn parse_mf2_mt151(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("D").unwrap();
-                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("AJ").unwrap();
-                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("AMUN").unwrap();
-                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GN0").unwrap();
-                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GG").unwrap();
-                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             if !values_match(0_f64, vals[vi], parse_opts) {
@@ -5018,7 +5014,7 @@ pub fn parse_mf2_mt151(
                                     }
                                     {
                                         let _scope = result.get_mut("l_group").unwrap();
-                                        insert_indexed(_scope, var_p as f64 as i64, section_l_group);
+                                        insert_indexed(_scope, var_p as f64 as i64, section_l_group)?;
                                     }
                                 }
                             }
@@ -5052,8 +5048,8 @@ pub fn parse_mf2_mt151(
                                         }
                                     }
 
-                                    let _nr = cont.n1 as usize;
-                                    let _np = cont.n2 as usize;
+                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                    let _np = records::read_count(cont.n2, "N2")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                     ofs += _body_consumed;
@@ -5074,7 +5070,7 @@ pub fn parse_mf2_mt151(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -5109,7 +5105,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("ES").unwrap();
-                                            insert_indexed(_scope, var_p as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_p as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -5122,7 +5118,7 @@ pub fn parse_mf2_mt151(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -5154,7 +5150,7 @@ pub fn parse_mf2_mt151(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("ES").unwrap();
-                                            insert_indexed(_scope, var_p as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_p as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -5207,7 +5203,7 @@ pub fn parse_mf2_mt151(
                                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                                 ofs += 1;
-                                                let _npl = cont.n1 as usize;
+                                                let _npl = records::read_count(cont.n1, "N1")?;
                                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                                 ofs += _body_end;
@@ -5276,7 +5272,7 @@ pub fn parse_mf2_mt151(
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GF").unwrap();
-                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                 }
@@ -5287,7 +5283,7 @@ pub fn parse_mf2_mt151(
                                             }
                                             {
                                                 let _scope = result.get_mut("j_group").unwrap();
-                                                insert_indexed(_scope, var_n as f64 as i64, section_j_group);
+                                                insert_indexed(_scope, var_n as f64 as i64, section_j_group)?;
                                             }
                                         }
                                     }
@@ -5297,7 +5293,7 @@ pub fn parse_mf2_mt151(
                                     }
                                     {
                                         let _scope = result.get_mut("l_group").unwrap();
-                                        insert_indexed(_scope, var_p as f64 as i64, section_l_group);
+                                        insert_indexed(_scope, var_p as f64 as i64, section_l_group)?;
                                     }
                                 }
                             }
@@ -5331,8 +5327,8 @@ pub fn parse_mf2_mt151(
                                         }
                                     }
 
-                                    let _nr = cont.n1 as usize;
-                                    let _np = cont.n2 as usize;
+                                    let _nr = records::read_count(cont.n1, "N1")?;
+                                    let _np = records::read_count(cont.n2, "N2")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                                     ofs += _body_consumed;
@@ -5448,7 +5444,7 @@ pub fn parse_mf2_mt151(
                                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                                 ofs += 1;
-                                                let _npl = cont.n1 as usize;
+                                                let _npl = records::read_count(cont.n1, "N1")?;
                                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                                 ofs += _body_end;
@@ -5521,42 +5517,42 @@ pub fn parse_mf2_mt151(
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("ES").unwrap();
-                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("D").unwrap();
-                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GX").unwrap();
-                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GN0").unwrap();
-                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GG").unwrap();
-                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                     let _val = vals[vi];
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GF").unwrap();
-                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                 }
@@ -5567,7 +5563,7 @@ pub fn parse_mf2_mt151(
                                             }
                                             {
                                                 let _scope = result.get_mut("j_group").unwrap();
-                                                insert_indexed(_scope, var_n as f64 as i64, section_j_group);
+                                                insert_indexed(_scope, var_n as f64 as i64, section_j_group)?;
                                             }
                                         }
                                     }
@@ -5577,7 +5573,7 @@ pub fn parse_mf2_mt151(
                                     }
                                     {
                                         let _scope = result.get_mut("l_group").unwrap();
-                                        insert_indexed(_scope, var_p as f64 as i64, section_l_group);
+                                        insert_indexed(_scope, var_p as f64 as i64, section_l_group)?;
                                     }
                                 }
                             }
@@ -5589,7 +5585,7 @@ pub fn parse_mf2_mt151(
                     }
                     {
                         let _scope = result.get_mut("range").unwrap();
-                        insert_indexed(_scope, var_j as f64 as i64, section_range);
+                        insert_indexed(_scope, var_j as f64 as i64, section_range)?;
                     }
                 }
             }
@@ -5599,7 +5595,7 @@ pub fn parse_mf2_mt151(
             }
             {
                 let _scope = result.get_mut("isotope").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, section_isotope);
+                insert_indexed(_scope, var_i as f64 as i64, section_isotope)?;
             }
         }
     }
@@ -6252,8 +6248,8 @@ pub fn parse_mf3_wildcard(
         var_lr = cont.l2 as f64;
         result.insert("LR", EndfValue::Int(var_lr as i64));
 
-        let _nr = cont.n1 as usize;
-        let _np = cont.n2 as usize;
+        let _nr = records::read_count(cont.n1, "N1")?;
+        let _np = records::read_count(cont.n2, "N2")?;
         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
         let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
         ofs += _body_consumed;
@@ -6437,7 +6433,7 @@ pub fn parse_mf4_wildcard(
             let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref, read_opts);
             ofs += 1;
-            let _nr = cont.n1 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
             ofs += _body_end;
@@ -6477,7 +6473,7 @@ pub fn parse_mf4_wildcard(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -6490,7 +6486,7 @@ pub fn parse_mf4_wildcard(
                 }
                 {
                     let _scope = result.get_mut("E").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 var_lt = cont.l1 as f64;
                 result.insert("LT", EndfValue::Int(var_lt as i64));
@@ -6504,7 +6500,7 @@ pub fn parse_mf4_wildcard(
                 }
                 {
                     let _scope = result.get_mut("NL").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                    insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
                 }
                 if !values_match(0_f64, cont.n2 as f64, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -6522,9 +6518,9 @@ pub fn parse_mf4_wildcard(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("a").unwrap();
-                        if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -6537,7 +6533,7 @@ pub fn parse_mf4_wildcard(
             let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref, read_opts);
             ofs += 1;
-            let _nr = cont.n1 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
             ofs += _body_end;
@@ -6586,7 +6582,7 @@ pub fn parse_mf4_wildcard(
                 }
                 {
                     let _scope = result.get_mut("E").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 var_lt = cont.l1 as f64;
                 result.insert("LT", EndfValue::Int(var_lt as i64));
@@ -6596,8 +6592,8 @@ pub fn parse_mf4_wildcard(
                     }
                 }
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -6612,7 +6608,7 @@ pub fn parse_mf4_wildcard(
                 }
                 {
                     let _scope = result.get_mut("angtable").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, tab_section);
+                    insert_indexed(_scope, var_i as f64 as i64, tab_section)?;
                 }
             }
         }
@@ -6623,7 +6619,7 @@ pub fn parse_mf4_wildcard(
             let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref, read_opts);
             ofs += 1;
-            let _nr = cont.n1 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
             ofs += _body_end;
@@ -6665,7 +6661,7 @@ pub fn parse_mf4_wildcard(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -6678,7 +6674,7 @@ pub fn parse_mf4_wildcard(
                 }
                 {
                     let _scope = result.get_mut("E").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 var_lt = cont.l1 as f64;
                 result.insert("LT", EndfValue::Int(var_lt as i64));
@@ -6692,7 +6688,7 @@ pub fn parse_mf4_wildcard(
                 }
                 {
                     let _scope = result.get_mut("NL").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                    insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
                 }
                 if !values_match(0_f64, cont.n2 as f64, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -6710,9 +6706,9 @@ pub fn parse_mf4_wildcard(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("al").unwrap();
-                        if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -6724,7 +6720,7 @@ pub fn parse_mf4_wildcard(
             let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref, read_opts);
             ofs += 1;
-            let _nr = cont.n1 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
             ofs += _body_end;
@@ -6773,7 +6769,7 @@ pub fn parse_mf4_wildcard(
                 }
                 {
                     let _scope = result.get_mut("E").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 var_lt = cont.l1 as f64;
                 result.insert("LT", EndfValue::Int(var_lt as i64));
@@ -6783,8 +6779,8 @@ pub fn parse_mf4_wildcard(
                     }
                 }
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -6799,7 +6795,7 @@ pub fn parse_mf4_wildcard(
                 }
                 {
                     let _scope = result.get_mut("angtable").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, tab_section);
+                    insert_indexed(_scope, var_i as f64 as i64, tab_section)?;
                 }
             }
         }
@@ -7087,8 +7083,8 @@ pub fn parse_mf5_wildcard(
                     var_lf = cont.l2 as f64;
                     result.insert("LF", EndfValue::Int(var_lf as i64));
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7106,7 +7102,7 @@ pub fn parse_mf5_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref, read_opts);
                     ofs += 1;
-                    let _nr = cont.n1 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
                     ofs += _body_end;
@@ -7158,7 +7154,7 @@ pub fn parse_mf5_wildcard(
                         }
                         {
                             let _scope = result.get_mut("E").unwrap();
-                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                         }
                         if !values_match(0_f64, cont.l1 as f64, parse_opts) {
                             if !parse_opts.ignore_zero_mismatch {
@@ -7171,8 +7167,8 @@ pub fn parse_mf5_wildcard(
                             }
                         }
 
-                        let _nr = cont.n1 as usize;
-                        let _np = cont.n2 as usize;
+                        let _nr = records::read_count(cont.n1, "N1")?;
+                        let _np = records::read_count(cont.n2, "N2")?;
                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                         let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                         ofs += _body_consumed;
@@ -7187,7 +7183,7 @@ pub fn parse_mf5_wildcard(
                         }
                         {
                             let _scope = result.get_mut("spectrum").unwrap();
-                            insert_indexed(_scope, var_l as f64 as i64, tab_section);
+                            insert_indexed(_scope, var_l as f64 as i64, tab_section)?;
                         }
                     }
                 }
@@ -7214,8 +7210,8 @@ pub fn parse_mf5_wildcard(
                     var_lf = cont.l2 as f64;
                     result.insert("LF", EndfValue::Int(var_lf as i64));
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7255,8 +7251,8 @@ pub fn parse_mf5_wildcard(
                         }
                     }
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7296,8 +7292,8 @@ pub fn parse_mf5_wildcard(
                         }
                     }
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7332,8 +7328,8 @@ pub fn parse_mf5_wildcard(
                     var_lf = cont.l2 as f64;
                     result.insert("LF", EndfValue::Int(var_lf as i64));
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7373,8 +7369,8 @@ pub fn parse_mf5_wildcard(
                         }
                     }
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7409,8 +7405,8 @@ pub fn parse_mf5_wildcard(
                     var_lf = cont.l2 as f64;
                     result.insert("LF", EndfValue::Int(var_lf as i64));
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7450,8 +7446,8 @@ pub fn parse_mf5_wildcard(
                         }
                     }
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7486,8 +7482,8 @@ pub fn parse_mf5_wildcard(
                     var_lf = cont.l2 as f64;
                     result.insert("LF", EndfValue::Int(var_lf as i64));
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7524,8 +7520,8 @@ pub fn parse_mf5_wildcard(
                     var_lf = cont.l2 as f64;
                     result.insert("LF", EndfValue::Int(var_lf as i64));
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7559,8 +7555,8 @@ pub fn parse_mf5_wildcard(
                         }
                     }
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -7579,7 +7575,7 @@ pub fn parse_mf5_wildcard(
             }
             {
                 let _scope = result.get_mut("contribution").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, section_contribution);
+                insert_indexed(_scope, var_k as f64 as i64, section_contribution)?;
             }
         }
     }
@@ -7849,8 +7845,8 @@ pub fn parse_mf6_wildcard(
                 var_law = cont.l2 as f64;
                 result.insert("LAW", EndfValue::Int(var_law as i64));
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -7869,7 +7865,7 @@ pub fn parse_mf6_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref, read_opts);
                     ofs += 1;
-                    let _nr = cont.n1 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
                     ofs += _body_end;
@@ -7903,7 +7899,7 @@ pub fn parse_mf6_wildcard(
                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                         ofs += 1;
-                        let _npl = cont.n1 as usize;
+                        let _npl = records::read_count(cont.n1, "N1")?;
                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                         ofs += _body_end;
@@ -7919,28 +7915,28 @@ pub fn parse_mf6_wildcard(
                         }
                         {
                             let _scope = result.get_mut("E").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                            insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                         }
                         if !result.contains_key("ND") {
                             result.insert("ND", make_container(parse_opts));
                         }
                         {
                             let _scope = result.get_mut("ND").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                         }
                         if !result.contains_key("NA") {
                             result.insert("NA", make_container(parse_opts));
                         }
                         {
                             let _scope = result.get_mut("NA").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                         }
                         if !result.contains_key("NEP") {
                             result.insert("NEP", make_container(parse_opts));
                         }
                         {
                             let _scope = result.get_mut("NEP").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                         }
                         if !values_match((result.get("NEP").and_then(|d| get_indexed(d, var_j as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0) * ((result.get("NA").and_then(|d| get_indexed(d, var_j as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0) + 2_f64))), cont.n1 as f64, parse_opts) {
                             return Err(EndfError::NumberMismatch { expected: (result.get("NEP").and_then(|d| get_indexed(d, var_j as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0) * ((result.get("NA").and_then(|d| get_indexed(d, var_j as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0) + 2_f64))), got: cont.n1 as f64, field: "N1".to_string() });
@@ -7957,9 +7953,9 @@ pub fn parse_mf6_wildcard(
                             let _orig = _vals_with_origs[vi].1.clone();
                             {
                                 let _scope = result.get_mut("Ep").unwrap();
-                                if !contains_indexed(_scope, var_j as f64 as i64) { insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts)); }
+                                if !contains_indexed(_scope, var_j as f64 as i64) { insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts))?; }
                                 let _scope = get_indexed_mut(_scope, var_j as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                             }
                             vi += 1;
                             if (0_f64 as i64) <= (result.get("NA").and_then(|d| get_indexed(d, var_j as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0) as i64) {
@@ -7971,11 +7967,11 @@ pub fn parse_mf6_wildcard(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("b").unwrap();
-                                    if !contains_indexed(_scope, var_j as f64 as i64) { insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts)); }
+                                    if !contains_indexed(_scope, var_j as f64 as i64) { insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts))?; }
                                     let _scope = get_indexed_mut(_scope, var_j as f64 as i64).unwrap();
-                                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                             }
@@ -7989,7 +7985,7 @@ pub fn parse_mf6_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref, read_opts);
                     ofs += 1;
-                    let _nr = cont.n1 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
                     ofs += _body_end;
@@ -8029,7 +8025,7 @@ pub fn parse_mf6_wildcard(
                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                         ofs += 1;
-                        let _npl = cont.n1 as usize;
+                        let _npl = records::read_count(cont.n1, "N1")?;
                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                         ofs += _body_end;
@@ -8045,7 +8041,7 @@ pub fn parse_mf6_wildcard(
                         }
                         {
                             let _scope = result.get_mut("E").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                            insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                         }
                         var_lang = cont.l1 as f64;
                         result.insert("LANG", EndfValue::Int(var_lang as i64));
@@ -8059,14 +8055,14 @@ pub fn parse_mf6_wildcard(
                         }
                         {
                             let _scope = result.get_mut("NLW").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
                         }
                         if !result.contains_key("NL") {
                             result.insert("NL", make_container(parse_opts));
                         }
                         {
                             let _scope = result.get_mut("NL").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                         }
 
                         let mut vi: usize = 0;
@@ -8079,9 +8075,9 @@ pub fn parse_mf6_wildcard(
                             let _orig = _vals_with_origs[vi].1.clone();
                             {
                                 let _scope = result.get_mut("A").unwrap();
-                                if !contains_indexed(_scope, var_j as f64 as i64) { insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts)); }
+                                if !contains_indexed(_scope, var_j as f64 as i64) { insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts))?; }
                                 let _scope = get_indexed_mut(_scope, var_j as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                             }
                             vi += 1;
                         }
@@ -8094,7 +8090,7 @@ pub fn parse_mf6_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref, read_opts);
                     ofs += 1;
-                    let _nr = cont.n1 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
                     ofs += _body_end;
@@ -8128,7 +8124,7 @@ pub fn parse_mf6_wildcard(
                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                         ofs += 1;
-                        let _npl = cont.n1 as usize;
+                        let _npl = records::read_count(cont.n1, "N1")?;
                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                         ofs += _body_end;
@@ -8144,14 +8140,14 @@ pub fn parse_mf6_wildcard(
                         }
                         {
                             let _scope = result.get_mut("E").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                            insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                         }
                         if !result.contains_key("LTP") {
                             result.insert("LTP", make_container(parse_opts));
                         }
                         {
                             let _scope = result.get_mut("LTP").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                         }
                         if !values_match(0_f64, cont.l2 as f64, parse_opts) {
                             if !parse_opts.ignore_zero_mismatch {
@@ -8163,14 +8159,14 @@ pub fn parse_mf6_wildcard(
                         }
                         {
                             let _scope = result.get_mut("NW").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
                         }
                         if !result.contains_key("NL") {
                             result.insert("NL", make_container(parse_opts));
                         }
                         {
                             let _scope = result.get_mut("NL").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                         }
 
                         let mut vi: usize = 0;
@@ -8183,9 +8179,9 @@ pub fn parse_mf6_wildcard(
                             let _orig = _vals_with_origs[vi].1.clone();
                             {
                                 let _scope = result.get_mut("A").unwrap();
-                                if !contains_indexed(_scope, var_j as f64 as i64) { insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts)); }
+                                if !contains_indexed(_scope, var_j as f64 as i64) { insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts))?; }
                                 let _scope = get_indexed_mut(_scope, var_j as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                             }
                             vi += 1;
                         }
@@ -8230,7 +8226,7 @@ pub fn parse_mf6_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref, read_opts);
                     ofs += 1;
-                    let _nr = cont.n1 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
                     ofs += _body_end;
@@ -8271,7 +8267,7 @@ pub fn parse_mf6_wildcard(
                         let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
                         let _cont_origs = extract_cont_originals(_line_ref, read_opts);
                         ofs += 1;
-                        let _nr = cont.n1 as usize;
+                        let _nr = records::read_count(cont.n1, "N1")?;
                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                         let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
                         ofs += _body_end;
@@ -8286,7 +8282,7 @@ pub fn parse_mf6_wildcard(
                         }
                         {
                             let _scope = result.get_mut("E").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                            insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                         }
                         if !values_match(0_f64, cont.l1 as f64, parse_opts) {
                             if !parse_opts.ignore_zero_mismatch {
@@ -8303,7 +8299,7 @@ pub fn parse_mf6_wildcard(
                         }
                         {
                             let _scope = result.get_mut("NMU").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                            insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                         }
 
                         let mut tab_section = EndfValue::new_dict();
@@ -8314,7 +8310,7 @@ pub fn parse_mf6_wildcard(
                         }
                         {
                             let _scope = result.get_mut("mu_interpol").unwrap();
-                            insert_indexed(_scope, var_j as f64 as i64, tab_section);
+                            insert_indexed(_scope, var_j as f64 as i64, tab_section)?;
                         }
                     }
                     for var_k_loop_ in (1_f64 as i64)..=(result.get("NMU").and_then(|d| get_indexed(d, var_j as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0) as i64) {
@@ -8337,10 +8333,10 @@ pub fn parse_mf6_wildcard(
                             {
                                 let _scope = result.get_mut("mu").unwrap();
                                 if !contains_indexed(_scope, var_j as f64 as i64) {
-                                    insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_j as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                             }
                             if !values_match(0_f64, cont.l1 as f64, parse_opts) {
                                 if !parse_opts.ignore_zero_mismatch {
@@ -8353,8 +8349,8 @@ pub fn parse_mf6_wildcard(
                                 }
                             }
 
-                            let _nr = cont.n1 as usize;
-                            let _np = cont.n2 as usize;
+                            let _nr = records::read_count(cont.n1, "N1")?;
+                            let _np = records::read_count(cont.n2, "N2")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                             ofs += _body_consumed;
@@ -8370,10 +8366,10 @@ pub fn parse_mf6_wildcard(
                             {
                                 let _scope = result.get_mut("table").unwrap();
                                 if !contains_indexed(_scope, var_j as f64 as i64) {
-                                    insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_j as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_j as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_k as f64 as i64, tab_section);
+                                insert_indexed(_scope, var_k as f64 as i64, tab_section)?;
                             }
                         }
                     }
@@ -8385,7 +8381,7 @@ pub fn parse_mf6_wildcard(
             }
             {
                 let _scope = result.get_mut("subsection").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, section_subsection);
+                insert_indexed(_scope, var_i as f64 as i64, section_subsection)?;
             }
         }
     }
@@ -8604,8 +8600,8 @@ pub fn parse_mf7_mt2(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -8626,7 +8622,7 @@ pub fn parse_mf7_mt2(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -8637,7 +8633,7 @@ pub fn parse_mf7_mt2(
                 }
                 {
                     let _scope = result.get_mut("T").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
                 }
                 if !values_match(0_f64, cont.c2, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -8669,9 +8665,9 @@ pub fn parse_mf7_mt2(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("S").unwrap();
-                        if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_q as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -8703,8 +8699,8 @@ pub fn parse_mf7_mt2(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -8737,8 +8733,8 @@ pub fn parse_mf7_mt2(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -8759,7 +8755,7 @@ pub fn parse_mf7_mt2(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -8770,7 +8766,7 @@ pub fn parse_mf7_mt2(
                 }
                 {
                     let _scope = result.get_mut("T").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
                 }
                 if !values_match(0_f64, cont.c2, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -8802,9 +8798,9 @@ pub fn parse_mf7_mt2(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("S").unwrap();
-                        if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_q as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -8835,8 +8831,8 @@ pub fn parse_mf7_mt2(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -9011,7 +9007,7 @@ pub fn parse_mf7_mt4(
         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
         ofs += 1;
-        let _npl = cont.n1 as usize;
+        let _npl = records::read_count(cont.n1, "N1")?;
         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
         ofs += _body_end;
@@ -9049,7 +9045,7 @@ pub fn parse_mf7_mt4(
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("B").unwrap();
-                insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
         }
@@ -9060,7 +9056,7 @@ pub fn parse_mf7_mt4(
         let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
         let _cont_origs = extract_cont_originals(_line_ref, read_opts);
         ofs += 1;
-        let _nr = cont.n1 as usize;
+        let _nr = records::read_count(cont.n1, "N1")?;
         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
         let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
         ofs += _body_end;
@@ -9109,14 +9105,14 @@ pub fn parse_mf7_mt4(
             }
             {
                 let _scope = result.get_mut("beta").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
             }
             if !result.contains_key("LT") {
                 result.insert("LT", make_container(parse_opts));
             }
             {
                 let _scope = result.get_mut("LT").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
             }
             if !values_match(0_f64, cont.l2 as f64, parse_opts) {
                 if !parse_opts.ignore_zero_mismatch {
@@ -9124,8 +9120,8 @@ pub fn parse_mf7_mt4(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -9140,7 +9136,7 @@ pub fn parse_mf7_mt4(
             }
             {
                 let _scope = result.get_mut("S_table").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, tab_section);
+                insert_indexed(_scope, var_i as f64 as i64, tab_section)?;
             }
         }
         for var_j_loop_ in (1_f64 as i64)..=(result.get("LT").and_then(|d| get_indexed(d, var_i as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0) as i64) {
@@ -9152,7 +9148,7 @@ pub fn parse_mf7_mt4(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -9163,21 +9159,21 @@ pub fn parse_mf7_mt4(
                 }
                 {
                     let _scope = result.get_mut("T").unwrap();
-                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
                 }
                 if !result.contains_key("beta") {
                     result.insert("beta", make_container(parse_opts));
                 }
                 {
                     let _scope = result.get_mut("beta").unwrap();
-                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 if !result.contains_key("LI") {
                     result.insert("LI", make_container(parse_opts));
                 }
                 {
                     let _scope = result.get_mut("LI").unwrap();
-                    insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                    insert_indexed(_scope, var_j as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                 }
                 if !values_match(0_f64, cont.l2 as f64, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -9202,11 +9198,11 @@ pub fn parse_mf7_mt4(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("S").unwrap();
-                        if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_q as f64 as i64).unwrap();
-                        if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                        if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                         let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -9241,8 +9237,8 @@ pub fn parse_mf7_mt4(
             }
         }
 
-        let _nr = cont.n1 as usize;
-        let _np = cont.n2 as usize;
+        let _nr = records::read_count(cont.n1, "N1")?;
+        let _np = records::read_count(cont.n2, "N2")?;
         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
         let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
         ofs += _body_consumed;
@@ -9283,8 +9279,8 @@ pub fn parse_mf7_mt4(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -9326,8 +9322,8 @@ pub fn parse_mf7_mt4(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -9369,8 +9365,8 @@ pub fn parse_mf7_mt4(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -9549,7 +9545,7 @@ pub fn parse_mf7_mt451(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -9577,7 +9573,7 @@ pub fn parse_mf7_mt451(
             }
             {
                 let _scope = result.get_mut("NI").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                insert_indexed(_scope, var_i as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
             }
             if !values_match((6_f64 * result.get("NI").and_then(|d| get_indexed(d, var_i as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0)), cont.n1 as f64, parse_opts) {
                 return Err(EndfError::NumberMismatch { expected: (6_f64 * result.get("NI").and_then(|d| get_indexed(d, var_i as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0)), got: cont.n1 as f64, field: "N1".to_string() });
@@ -9597,45 +9593,45 @@ pub fn parse_mf7_mt451(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("ZAI").unwrap();
-                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("LISI").unwrap();
-                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("AFI").unwrap();
-                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("AWRI").unwrap();
-                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("SFI").unwrap();
-                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 if !values_match(0_f64, vals[vi], parse_opts) {
@@ -9747,7 +9743,7 @@ pub fn parse_mf8_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                     ofs += 1;
-                    let _npl = cont.n1 as usize;
+                    let _npl = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                     ofs += _body_end;
@@ -9784,42 +9780,42 @@ pub fn parse_mf8_wildcard(
                         let _orig = _vals_with_origs[vi].1.clone();
                         {
                             let _scope = result.get_mut("HL").unwrap();
-                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                         }
                         vi += 1;
                         let _val = vals[vi];
                         let _orig = _vals_with_origs[vi].1.clone();
                         {
                             let _scope = result.get_mut("RTYP").unwrap();
-                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                         }
                         vi += 1;
                         let _val = vals[vi];
                         let _orig = _vals_with_origs[vi].1.clone();
                         {
                             let _scope = result.get_mut("ZAN").unwrap();
-                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                         }
                         vi += 1;
                         let _val = vals[vi];
                         let _orig = _vals_with_origs[vi].1.clone();
                         {
                             let _scope = result.get_mut("BR").unwrap();
-                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                         }
                         vi += 1;
                         let _val = vals[vi];
                         let _orig = _vals_with_origs[vi].1.clone();
                         {
                             let _scope = result.get_mut("END").unwrap();
-                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                         }
                         vi += 1;
                         let _val = vals[vi];
                         let _orig = _vals_with_origs[vi].1.clone();
                         {
                             let _scope = result.get_mut("CT").unwrap();
-                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                         }
                         vi += 1;
                     }
@@ -9830,7 +9826,7 @@ pub fn parse_mf8_wildcard(
                 }
                 {
                     let _scope = result.get_mut("subsection").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, section_subsection);
+                    insert_indexed(_scope, var_k as f64 as i64, section_subsection)?;
                 }
             }
         }
@@ -9872,7 +9868,7 @@ pub fn parse_mf8_wildcard(
                 }
                 {
                     let _scope = result.get_mut("subsection").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, section_subsection);
+                    insert_indexed(_scope, var_k as f64 as i64, section_subsection)?;
                 }
             }
         }
@@ -9991,7 +9987,7 @@ pub fn parse_mf8_mt454(
         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
         ofs += 1;
-        let _npl = cont.n1 as usize;
+        let _npl = records::read_count(cont.n1, "N1")?;
         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
         ofs += _body_end;
@@ -10002,7 +9998,7 @@ pub fn parse_mf8_mt454(
         }
         {
             let _scope = result.get_mut("E").unwrap();
-            insert_indexed(_scope, 0_f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+            insert_indexed(_scope, 0_f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
         }
         if !values_match(0_f64, cont.c2, parse_opts) {
             if !parse_opts.ignore_zero_mismatch {
@@ -10021,14 +10017,14 @@ pub fn parse_mf8_mt454(
         }
         {
             let _scope = result.get_mut("NN").unwrap();
-            insert_indexed(_scope, 0_f64 as i64, EndfValue::Int(cont.n1 as i64));
+            insert_indexed(_scope, 0_f64 as i64, EndfValue::Int(cont.n1 as i64))?;
         }
         if !result.contains_key("NFP") {
             result.insert("NFP", make_container(parse_opts));
         }
         {
             let _scope = result.get_mut("NFP").unwrap();
-            insert_indexed(_scope, 0_f64 as i64, EndfValue::Int(cont.n2 as i64));
+            insert_indexed(_scope, 0_f64 as i64, EndfValue::Int(cont.n2 as i64))?;
         }
 
         let mut vi: usize = 0;
@@ -10044,36 +10040,36 @@ pub fn parse_mf8_mt454(
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("ZAFP").unwrap();
-                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts)); }
+                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts))?; }
                 let _scope = get_indexed_mut(_scope, 0_f64 as i64).unwrap();
-                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
             let _val = vals[vi];
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("FPS").unwrap();
-                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts)); }
+                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts))?; }
                 let _scope = get_indexed_mut(_scope, 0_f64 as i64).unwrap();
-                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
             let _val = vals[vi];
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("YI").unwrap();
-                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts)); }
+                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts))?; }
                 let _scope = get_indexed_mut(_scope, 0_f64 as i64).unwrap();
-                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
             let _val = vals[vi];
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("DYI").unwrap();
-                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts)); }
+                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts))?; }
                 let _scope = get_indexed_mut(_scope, 0_f64 as i64).unwrap();
-                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
         }
@@ -10087,7 +10083,7 @@ pub fn parse_mf8_mt454(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -10098,7 +10094,7 @@ pub fn parse_mf8_mt454(
             }
             {
                 let _scope = result.get_mut("E").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
             }
             if !values_match(0_f64, cont.c2, parse_opts) {
                 if !parse_opts.ignore_zero_mismatch {
@@ -10110,7 +10106,7 @@ pub fn parse_mf8_mt454(
             }
             {
                 let _scope = result.get_mut("I").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
             }
             if !values_match(0_f64, cont.l2 as f64, parse_opts) {
                 if !parse_opts.ignore_zero_mismatch {
@@ -10122,14 +10118,14 @@ pub fn parse_mf8_mt454(
             }
             {
                 let _scope = result.get_mut("NN").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
             }
             if !result.contains_key("NFP") {
                 result.insert("NFP", make_container(parse_opts));
             }
             {
                 let _scope = result.get_mut("NFP").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
             }
 
             let mut vi: usize = 0;
@@ -10145,36 +10141,36 @@ pub fn parse_mf8_mt454(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("ZAFP").unwrap();
-                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("FPS").unwrap();
-                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("YI").unwrap();
-                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("DYI").unwrap();
-                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -10356,7 +10352,7 @@ pub fn parse_mf8_mt457(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -10395,14 +10391,14 @@ pub fn parse_mf8_mt457(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("Ebar_x").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dEbar_x").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -10414,7 +10410,7 @@ pub fn parse_mf8_mt457(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -10455,42 +10451,42 @@ pub fn parse_mf8_mt457(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("RTYP").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("RFS").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("Q").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dQ").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("BR").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("dBR").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -10508,7 +10504,7 @@ pub fn parse_mf8_mt457(
                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                     ofs += 1;
-                    let _npl = cont.n1 as usize;
+                    let _npl = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                     ofs += _body_end;
@@ -10620,7 +10616,7 @@ pub fn parse_mf8_mt457(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -10688,7 +10684,7 @@ pub fn parse_mf8_mt457(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -10766,7 +10762,7 @@ pub fn parse_mf8_mt457(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -10863,7 +10859,7 @@ pub fn parse_mf8_mt457(
                                 }
                                 {
                                     let _scope = result.get_mut("energysec").unwrap();
-                                    insert_indexed(_scope, var_i as f64 as i64, section_energysec);
+                                    insert_indexed(_scope, var_i as f64 as i64, section_energysec)?;
                                 }
                             }
                         }
@@ -10903,8 +10899,8 @@ pub fn parse_mf8_mt457(
                                 }
                             }
 
-                            let _nr = cont.n1 as usize;
-                            let _np = cont.n2 as usize;
+                            let _nr = records::read_count(cont.n1, "N1")?;
+                            let _np = records::read_count(cont.n2, "N2")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                             ofs += _body_consumed;
@@ -10932,7 +10928,7 @@ pub fn parse_mf8_mt457(
                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                             ofs += 1;
-                            let _npl = cont.n1 as usize;
+                            let _npl = records::read_count(cont.n1, "N1")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                             ofs += _body_end;
@@ -10973,14 +10969,14 @@ pub fn parse_mf8_mt457(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("E").unwrap();
-                                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("F").unwrap();
-                                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                             }
@@ -11009,7 +11005,7 @@ pub fn parse_mf8_mt457(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -11045,7 +11041,7 @@ pub fn parse_mf8_mt457(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -11063,9 +11059,9 @@ pub fn parse_mf8_mt457(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -11084,7 +11080,7 @@ pub fn parse_mf8_mt457(
                 }
                 {
                     let _scope = result.get_mut("spectrum").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, section_spectrum);
+                    insert_indexed(_scope, var_k as f64 as i64, section_spectrum)?;
                 }
             }
         }
@@ -11118,7 +11114,7 @@ pub fn parse_mf8_mt457(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -11198,7 +11194,7 @@ pub fn parse_mf8_mt457(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -11546,7 +11542,7 @@ pub fn parse_mf8_mt459(
         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
         ofs += 1;
-        let _npl = cont.n1 as usize;
+        let _npl = records::read_count(cont.n1, "N1")?;
         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
         ofs += _body_end;
@@ -11557,7 +11553,7 @@ pub fn parse_mf8_mt459(
         }
         {
             let _scope = result.get_mut("E").unwrap();
-            insert_indexed(_scope, 0_f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+            insert_indexed(_scope, 0_f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
         }
         if !values_match(0_f64, cont.c2, parse_opts) {
             if !parse_opts.ignore_zero_mismatch {
@@ -11576,14 +11572,14 @@ pub fn parse_mf8_mt459(
         }
         {
             let _scope = result.get_mut("NN").unwrap();
-            insert_indexed(_scope, 0_f64 as i64, EndfValue::Int(cont.n1 as i64));
+            insert_indexed(_scope, 0_f64 as i64, EndfValue::Int(cont.n1 as i64))?;
         }
         if !result.contains_key("NFP") {
             result.insert("NFP", make_container(parse_opts));
         }
         {
             let _scope = result.get_mut("NFP").unwrap();
-            insert_indexed(_scope, 0_f64 as i64, EndfValue::Int(cont.n2 as i64));
+            insert_indexed(_scope, 0_f64 as i64, EndfValue::Int(cont.n2 as i64))?;
         }
 
         let mut vi: usize = 0;
@@ -11599,36 +11595,36 @@ pub fn parse_mf8_mt459(
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("ZAFP").unwrap();
-                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts)); }
+                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts))?; }
                 let _scope = get_indexed_mut(_scope, 0_f64 as i64).unwrap();
-                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
             let _val = vals[vi];
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("FPS").unwrap();
-                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts)); }
+                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts))?; }
                 let _scope = get_indexed_mut(_scope, 0_f64 as i64).unwrap();
-                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
             let _val = vals[vi];
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("YC").unwrap();
-                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts)); }
+                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts))?; }
                 let _scope = get_indexed_mut(_scope, 0_f64 as i64).unwrap();
-                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
             let _val = vals[vi];
             let _orig = _vals_with_origs[vi].1.clone();
             {
                 let _scope = result.get_mut("DYC").unwrap();
-                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts)); }
+                if !contains_indexed(_scope, 0_f64 as i64) { insert_indexed(_scope, 0_f64 as i64, make_container(parse_opts))?; }
                 let _scope = get_indexed_mut(_scope, 0_f64 as i64).unwrap();
-                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
             }
             vi += 1;
         }
@@ -11642,7 +11638,7 @@ pub fn parse_mf8_mt459(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -11653,7 +11649,7 @@ pub fn parse_mf8_mt459(
             }
             {
                 let _scope = result.get_mut("E").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
             }
             if !values_match(0_f64, cont.c2, parse_opts) {
                 if !parse_opts.ignore_zero_mismatch {
@@ -11665,7 +11661,7 @@ pub fn parse_mf8_mt459(
             }
             {
                 let _scope = result.get_mut("I").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
             }
             if !values_match(0_f64, cont.l2 as f64, parse_opts) {
                 if !parse_opts.ignore_zero_mismatch {
@@ -11677,14 +11673,14 @@ pub fn parse_mf8_mt459(
             }
             {
                 let _scope = result.get_mut("NN").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
             }
             if !result.contains_key("NFP") {
                 result.insert("NFP", make_container(parse_opts));
             }
             {
                 let _scope = result.get_mut("NFP").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
             }
 
             let mut vi: usize = 0;
@@ -11700,36 +11696,36 @@ pub fn parse_mf8_mt459(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("ZAFP").unwrap();
-                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("FPS").unwrap();
-                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("YC").unwrap();
-                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("DYC").unwrap();
-                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -11853,8 +11849,8 @@ pub fn parse_mf9_wildcard(
                 var_lfs = cont.l2 as f64;
                 result.insert("LFS", EndfValue::Int(var_lfs as i64));
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -11870,7 +11866,7 @@ pub fn parse_mf9_wildcard(
             }
             {
                 let _scope = result.get_mut("subsection").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, section_subsection);
+                insert_indexed(_scope, var_k as f64 as i64, section_subsection)?;
             }
         }
     }
@@ -11984,8 +11980,8 @@ pub fn parse_mf10_wildcard(
                 var_lfs = cont.l2 as f64;
                 result.insert("LFS", EndfValue::Int(var_lfs as i64));
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -12001,7 +11997,7 @@ pub fn parse_mf10_wildcard(
             }
             {
                 let _scope = result.get_mut("subsection").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, section_subsection);
+                insert_indexed(_scope, var_k as f64 as i64, section_subsection)?;
             }
         }
     }
@@ -12157,8 +12153,8 @@ pub fn parse_mf12_wildcard(
                     }
                 }
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -12183,32 +12179,32 @@ pub fn parse_mf12_wildcard(
                 }
                 {
                     let _scope = result.get_mut("Eg").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
                 }
                 if !result.contains_key("ES") {
                     result.insert("ES", make_container(parse_opts));
                 }
                 {
                     let _scope = result.get_mut("ES").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 if !result.contains_key("LP") {
                     result.insert("LP", make_container(parse_opts));
                 }
                 {
                     let _scope = result.get_mut("LP").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                 }
                 if !result.contains_key("LF") {
                     result.insert("LF", make_container(parse_opts));
                 }
                 {
                     let _scope = result.get_mut("LF").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                 }
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -12223,7 +12219,7 @@ pub fn parse_mf12_wildcard(
                 }
                 {
                     let _scope = result.get_mut("table").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, tab_section);
+                    insert_indexed(_scope, var_k as f64 as i64, tab_section)?;
                 }
             }
         }
@@ -12258,7 +12254,7 @@ pub fn parse_mf12_wildcard(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -12295,14 +12291,14 @@ pub fn parse_mf12_wildcard(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("ES").unwrap();
-                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                     let _val = vals[vi];
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("TP").unwrap();
-                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -12315,7 +12311,7 @@ pub fn parse_mf12_wildcard(
                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                 ofs += 1;
-                let _npl = cont.n1 as usize;
+                let _npl = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                 ofs += _body_end;
@@ -12353,21 +12349,21 @@ pub fn parse_mf12_wildcard(
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("ES").unwrap();
-                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                     let _val = vals[vi];
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("TP").unwrap();
-                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                     let _val = vals[vi];
                     let _orig = _vals_with_origs[vi].1.clone();
                     {
                         let _scope = result.get_mut("GP").unwrap();
-                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                     }
                     vi += 1;
                 }
@@ -12529,8 +12525,8 @@ pub fn parse_mf13_wildcard(
                 }
             }
 
-            let _nr = cont.n1 as usize;
-            let _np = cont.n2 as usize;
+            let _nr = records::read_count(cont.n1, "N1")?;
+            let _np = records::read_count(cont.n2, "N2")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
             ofs += _body_consumed;
@@ -12563,8 +12559,8 @@ pub fn parse_mf13_wildcard(
                 var_lf = cont.l2 as f64;
                 result.insert("LF", EndfValue::Int(var_lf as i64));
 
-                let _nr = cont.n1 as usize;
-                let _np = cont.n2 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
+                let _np = records::read_count(cont.n2, "N2")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                 ofs += _body_consumed;
@@ -12580,7 +12576,7 @@ pub fn parse_mf13_wildcard(
             }
             {
                 let _scope = result.get_mut("subsection").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, section_subsection);
+                insert_indexed(_scope, var_k as f64 as i64, section_subsection)?;
             }
         }
     }
@@ -12764,14 +12760,14 @@ pub fn parse_mf14_wildcard(
                 }
                 {
                     let _scope = result.get_mut("EG").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
                 }
                 if !result.contains_key("ES") {
                     result.insert("ES", make_container(parse_opts));
                 }
                 {
                     let _scope = result.get_mut("ES").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 if !values_match(0_f64, cont.l1 as f64, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -12803,7 +12799,7 @@ pub fn parse_mf14_wildcard(
                 let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
                 let _cont_origs = extract_cont_originals(_line_ref, read_opts);
                 ofs += 1;
-                let _nr = cont.n1 as usize;
+                let _nr = records::read_count(cont.n1, "N1")?;
                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                 let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
                 ofs += _body_end;
@@ -12813,14 +12809,14 @@ pub fn parse_mf14_wildcard(
                 }
                 {
                     let _scope = result.get_mut("EG").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c1, _cont_origs[0].clone()))?;
                 }
                 if !result.contains_key("ES") {
                     result.insert("ES", make_container(parse_opts));
                 }
                 {
                     let _scope = result.get_mut("ES").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                 }
                 if !values_match(0_f64, cont.l1 as f64, parse_opts) {
                     if !parse_opts.ignore_zero_mismatch {
@@ -12837,7 +12833,7 @@ pub fn parse_mf14_wildcard(
                 }
                 {
                     let _scope = result.get_mut("NE").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                 }
 
                 let mut tab_section = EndfValue::new_dict();
@@ -12848,7 +12844,7 @@ pub fn parse_mf14_wildcard(
                 }
                 {
                     let _scope = result.get_mut("E_interpol").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, tab_section);
+                    insert_indexed(_scope, var_k as f64 as i64, tab_section)?;
                 }
             }
             for var_l_loop_ in (1_f64 as i64)..=(result.get("NE").and_then(|d| get_indexed(d, var_k as f64 as i64)).and_then(|v| v.as_float()).unwrap_or(0.0) as i64) {
@@ -12860,7 +12856,7 @@ pub fn parse_mf14_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                     ofs += 1;
-                    let _npl = cont.n1 as usize;
+                    let _npl = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                     ofs += _body_end;
@@ -12877,10 +12873,10 @@ pub fn parse_mf14_wildcard(
                     {
                         let _scope = result.get_mut("E").unwrap();
                         if !contains_indexed(_scope, var_k as f64 as i64) {
-                            insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts));
+                            insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?;
                         }
                         let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                        insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                     }
                     if !values_match(0_f64, cont.l1 as f64, parse_opts) {
                         if !parse_opts.ignore_zero_mismatch {
@@ -12898,10 +12894,10 @@ pub fn parse_mf14_wildcard(
                     {
                         let _scope = result.get_mut("NL").unwrap();
                         if !contains_indexed(_scope, var_k as f64 as i64) {
-                            insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts));
+                            insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?;
                         }
                         let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                        insert_indexed(_scope, var_l as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                        insert_indexed(_scope, var_l as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
                     }
                     if !values_match(0_f64, cont.n2 as f64, parse_opts) {
                         if !parse_opts.ignore_zero_mismatch {
@@ -12919,11 +12915,11 @@ pub fn parse_mf14_wildcard(
                         let _orig = _vals_with_origs[vi].1.clone();
                         {
                             let _scope = result.get_mut("a").unwrap();
-                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                            if !contains_indexed(_scope, var_l as f64 as i64) { insert_indexed(_scope, var_l as f64 as i64, make_container(parse_opts)); }
+                            if !contains_indexed(_scope, var_l as f64 as i64) { insert_indexed(_scope, var_l as f64 as i64, make_container(parse_opts))?; }
                             let _scope = get_indexed_mut(_scope, var_l as f64 as i64).unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                         }
                         vi += 1;
                     }
@@ -13105,8 +13101,8 @@ pub fn parse_mf15_wildcard(
                     var_lf = cont.l2 as f64;
                     result.insert("LF", EndfValue::Int(var_lf as i64));
 
-                    let _nr = cont.n1 as usize;
-                    let _np = cont.n2 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
+                    let _np = records::read_count(cont.n2, "N2")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                     ofs += _body_consumed;
@@ -13124,7 +13120,7 @@ pub fn parse_mf15_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref, read_opts);
                     ofs += 1;
-                    let _nr = cont.n1 as usize;
+                    let _nr = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (body, _body_end) = read_tab2_body(&_body_lines, 0, _nr, read_opts)?;
                     ofs += _body_end;
@@ -13174,7 +13170,7 @@ pub fn parse_mf15_wildcard(
                         }
                         {
                             let _scope = result.get_mut("E").unwrap();
-                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()));
+                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(cont.c2, _cont_origs[1].clone()))?;
                         }
                         if !values_match(0_f64, cont.l1 as f64, parse_opts) {
                             if !parse_opts.ignore_zero_mismatch {
@@ -13187,8 +13183,8 @@ pub fn parse_mf15_wildcard(
                             }
                         }
 
-                        let _nr = cont.n1 as usize;
-                        let _np = cont.n2 as usize;
+                        let _nr = records::read_count(cont.n1, "N1")?;
+                        let _np = records::read_count(cont.n2, "N2")?;
                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                         let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
                         ofs += _body_consumed;
@@ -13203,7 +13199,7 @@ pub fn parse_mf15_wildcard(
                         }
                         {
                             let _scope = result.get_mut("rtfm1_tab").unwrap();
-                            insert_indexed(_scope, var_k as f64 as i64, tab_section);
+                            insert_indexed(_scope, var_k as f64 as i64, tab_section)?;
                         }
                     }
                 }
@@ -13214,7 +13210,7 @@ pub fn parse_mf15_wildcard(
             }
             {
                 let _scope = result.get_mut("subsection").unwrap();
-                insert_indexed(_scope, var_j as f64 as i64, section_subsection);
+                insert_indexed(_scope, var_j as f64 as i64, section_subsection)?;
             }
         }
     }
@@ -13350,8 +13346,8 @@ pub fn parse_mf23_wildcard(
             }
         }
 
-        let _nr = cont.n1 as usize;
-        let _np = cont.n2 as usize;
+        let _nr = records::read_count(cont.n1, "N1")?;
+        let _np = records::read_count(cont.n2, "N2")?;
         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
         let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
         ofs += _body_consumed;
@@ -13494,8 +13490,8 @@ pub fn parse_mf27_wildcard(
             }
         }
 
-        let _nr = cont.n1 as usize;
-        let _np = cont.n2 as usize;
+        let _nr = records::read_count(cont.n1, "N1")?;
+        let _np = records::read_count(cont.n2, "N2")?;
         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
         let (_body, _body_consumed, _x_origs, _y_origs) = read_tab1_body(&_body_lines, 0, _nr, _np, read_opts)?;
         ofs += _body_consumed;
@@ -13627,7 +13623,7 @@ pub fn parse_mf31_wildcard(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -13670,14 +13666,14 @@ pub fn parse_mf31_wildcard(
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("CI").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
                 let _val = vals[vi];
                 let _orig = _vals_with_origs[vi].1.clone();
                 {
                     let _scope = result.get_mut("XMTI").unwrap();
-                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                 }
                 vi += 1;
             }
@@ -13690,7 +13686,7 @@ pub fn parse_mf31_wildcard(
             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
             ofs += 1;
-            let _npl = cont.n1 as usize;
+            let _npl = records::read_count(cont.n1, "N1")?;
             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
             ofs += _body_end;
@@ -13944,7 +13940,7 @@ pub fn parse_mf31_mt452(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -13981,14 +13977,14 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("C").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("XMT").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14001,7 +13997,7 @@ pub fn parse_mf31_mt452(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -14042,14 +14038,14 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("WE").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14061,7 +14057,7 @@ pub fn parse_mf31_mt452(
                         }
                         {
                             let _scope = result.get_mut("nc_subsection").unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, section_nc_subsection);
+                            insert_indexed(_scope, var_m as f64 as i64, section_nc_subsection)?;
                         }
                     }
                 }
@@ -14141,7 +14137,7 @@ pub fn parse_mf31_mt452(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -14178,14 +14174,14 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Ek").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Fk").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14199,14 +14195,14 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("El").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Fl").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14219,7 +14215,7 @@ pub fn parse_mf31_mt452(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -14255,7 +14251,7 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14273,9 +14269,9 @@ pub fn parse_mf31_mt452(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -14289,7 +14285,7 @@ pub fn parse_mf31_mt452(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -14325,7 +14321,7 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14343,9 +14339,9 @@ pub fn parse_mf31_mt452(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -14359,7 +14355,7 @@ pub fn parse_mf31_mt452(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -14397,7 +14393,7 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("ER").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14410,7 +14406,7 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("EC").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14428,9 +14424,9 @@ pub fn parse_mf31_mt452(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -14444,7 +14440,7 @@ pub fn parse_mf31_mt452(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -14481,14 +14477,14 @@ pub fn parse_mf31_mt452(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("F").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14500,7 +14496,7 @@ pub fn parse_mf31_mt452(
                         }
                         {
                             let _scope = result.get_mut("ni_subsection").unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, section_ni_subsection);
+                            insert_indexed(_scope, var_m as f64 as i64, section_ni_subsection)?;
                         }
                     }
                 }
@@ -14510,7 +14506,7 @@ pub fn parse_mf31_mt452(
                 }
                 {
                     let _scope = result.get_mut("subsection").unwrap();
-                    insert_indexed(_scope, var_n as f64 as i64, section_subsection);
+                    insert_indexed(_scope, var_n as f64 as i64, section_subsection)?;
                 }
             }
         }
@@ -14822,7 +14818,7 @@ pub fn parse_mf31_mt455(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -14859,14 +14855,14 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("C").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("XMT").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14879,7 +14875,7 @@ pub fn parse_mf31_mt455(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -14920,14 +14916,14 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("WE").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -14939,7 +14935,7 @@ pub fn parse_mf31_mt455(
                         }
                         {
                             let _scope = result.get_mut("nc_subsection").unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, section_nc_subsection);
+                            insert_indexed(_scope, var_m as f64 as i64, section_nc_subsection)?;
                         }
                     }
                 }
@@ -15019,7 +15015,7 @@ pub fn parse_mf31_mt455(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -15056,14 +15052,14 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Ek").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Fk").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15077,14 +15073,14 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("El").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Fl").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15097,7 +15093,7 @@ pub fn parse_mf31_mt455(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -15133,7 +15129,7 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15151,9 +15147,9 @@ pub fn parse_mf31_mt455(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -15167,7 +15163,7 @@ pub fn parse_mf31_mt455(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -15203,7 +15199,7 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15221,9 +15217,9 @@ pub fn parse_mf31_mt455(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -15237,7 +15233,7 @@ pub fn parse_mf31_mt455(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -15275,7 +15271,7 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("ER").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15288,7 +15284,7 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("EC").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15306,9 +15302,9 @@ pub fn parse_mf31_mt455(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -15322,7 +15318,7 @@ pub fn parse_mf31_mt455(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -15359,14 +15355,14 @@ pub fn parse_mf31_mt455(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("F").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15378,7 +15374,7 @@ pub fn parse_mf31_mt455(
                         }
                         {
                             let _scope = result.get_mut("ni_subsection").unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, section_ni_subsection);
+                            insert_indexed(_scope, var_m as f64 as i64, section_ni_subsection)?;
                         }
                     }
                 }
@@ -15388,7 +15384,7 @@ pub fn parse_mf31_mt455(
                 }
                 {
                     let _scope = result.get_mut("subsection").unwrap();
-                    insert_indexed(_scope, var_n as f64 as i64, section_subsection);
+                    insert_indexed(_scope, var_n as f64 as i64, section_subsection)?;
                 }
             }
         }
@@ -15700,7 +15696,7 @@ pub fn parse_mf31_mt456(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -15737,14 +15733,14 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("C").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("XMT").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15757,7 +15753,7 @@ pub fn parse_mf31_mt456(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -15798,14 +15794,14 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("WE").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15817,7 +15813,7 @@ pub fn parse_mf31_mt456(
                         }
                         {
                             let _scope = result.get_mut("nc_subsection").unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, section_nc_subsection);
+                            insert_indexed(_scope, var_m as f64 as i64, section_nc_subsection)?;
                         }
                     }
                 }
@@ -15897,7 +15893,7 @@ pub fn parse_mf31_mt456(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -15934,14 +15930,14 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Ek").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Fk").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15955,14 +15951,14 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("El").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Fl").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -15975,7 +15971,7 @@ pub fn parse_mf31_mt456(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -16011,7 +16007,7 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -16029,9 +16025,9 @@ pub fn parse_mf31_mt456(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -16045,7 +16041,7 @@ pub fn parse_mf31_mt456(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -16081,7 +16077,7 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -16099,9 +16095,9 @@ pub fn parse_mf31_mt456(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -16115,7 +16111,7 @@ pub fn parse_mf31_mt456(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -16153,7 +16149,7 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("ER").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -16166,7 +16162,7 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("EC").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -16184,9 +16180,9 @@ pub fn parse_mf31_mt456(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -16200,7 +16196,7 @@ pub fn parse_mf31_mt456(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -16237,14 +16233,14 @@ pub fn parse_mf31_mt456(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("F").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -16256,7 +16252,7 @@ pub fn parse_mf31_mt456(
                         }
                         {
                             let _scope = result.get_mut("ni_subsection").unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, section_ni_subsection);
+                            insert_indexed(_scope, var_m as f64 as i64, section_ni_subsection)?;
                         }
                     }
                 }
@@ -16266,7 +16262,7 @@ pub fn parse_mf31_mt456(
                 }
                 {
                     let _scope = result.get_mut("subsection").unwrap();
-                    insert_indexed(_scope, var_n as f64 as i64, section_subsection);
+                    insert_indexed(_scope, var_n as f64 as i64, section_subsection)?;
                 }
             }
         }
@@ -16743,7 +16739,7 @@ pub fn parse_mf32_wildcard(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -16780,14 +16776,14 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("Ek").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("Fk").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -16801,14 +16797,14 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("El").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("Fl").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -16821,7 +16817,7 @@ pub fn parse_mf32_wildcard(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -16857,7 +16853,7 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("E").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -16875,9 +16871,9 @@ pub fn parse_mf32_wildcard(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("F").unwrap();
-                                                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                                    insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                             }
@@ -16891,7 +16887,7 @@ pub fn parse_mf32_wildcard(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -16927,7 +16923,7 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("E").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -16945,9 +16941,9 @@ pub fn parse_mf32_wildcard(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("F").unwrap();
-                                                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                                    if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                                     let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                                    insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                             }
@@ -16962,7 +16958,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("AP_subsec").unwrap();
-                                    insert_indexed(_scope, var_m as f64 as i64, section_ap_subsec);
+                                    insert_indexed(_scope, var_m as f64 as i64, section_ap_subsec)?;
                                 }
                             }
                         }
@@ -17118,7 +17114,7 @@ pub fn parse_mf32_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -17170,119 +17166,119 @@ pub fn parse_mf32_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("ER").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("AJ").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("GT").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("GN").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("GG").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("GF").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DE2").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DN2").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DNDG").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DG2").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DNDF").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DGDF").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DF2").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DJDN").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DJDG").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DJDF").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DJ2").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_m as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         if !values_match(0_f64, vals[vi], parse_opts) {
@@ -17299,7 +17295,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("l_group").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, section_l_group);
+                                    insert_indexed(_scope, var_k as f64 as i64, section_l_group)?;
                                 }
                             }
                         }
@@ -17404,7 +17400,7 @@ pub fn parse_mf32_wildcard(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -17448,42 +17444,42 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("ER").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("AJ").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GT").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GN").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GG").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GF").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -17501,9 +17497,9 @@ pub fn parse_mf32_wildcard(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("V").unwrap();
-                                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                                     let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                                    insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                             }
@@ -17515,7 +17511,7 @@ pub fn parse_mf32_wildcard(
                                     }
                                     {
                                         let _scope = result.get_mut("sr_subsec").unwrap();
-                                        insert_indexed(_scope, var_p as f64 as i64, section_sr_subsec);
+                                        insert_indexed(_scope, var_p as f64 as i64, section_sr_subsec)?;
                                     }
                                 }
                             }
@@ -17528,7 +17524,7 @@ pub fn parse_mf32_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -17570,7 +17566,7 @@ pub fn parse_mf32_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DAP").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -17617,7 +17613,7 @@ pub fn parse_mf32_wildcard(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -17661,42 +17657,42 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("ER").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("AJ").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GN").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GG").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GFA").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GFB").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -17714,9 +17710,9 @@ pub fn parse_mf32_wildcard(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("V").unwrap();
-                                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                                     let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                                    insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                             }
@@ -17728,7 +17724,7 @@ pub fn parse_mf32_wildcard(
                                     }
                                     {
                                         let _scope = result.get_mut("sr_subsec").unwrap();
-                                        insert_indexed(_scope, var_p as f64 as i64, section_sr_subsec);
+                                        insert_indexed(_scope, var_p as f64 as i64, section_sr_subsec)?;
                                     }
                                 }
                             }
@@ -17810,7 +17806,7 @@ pub fn parse_mf32_wildcard(
                                         let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                         let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                         ofs += 1;
-                                        let _npl = cont.n1 as usize;
+                                        let _npl = records::read_count(cont.n1, "N1")?;
                                         let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                         let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                         ofs += _body_end;
@@ -17860,84 +17856,84 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("DET").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("DWT").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GRT").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GIT").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("DEF").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("DWF").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GRF").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GIF").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("DEC").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("DWC").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GRC").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                             let _val = vals[vi];
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GIC").unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -17955,9 +17951,9 @@ pub fn parse_mf32_wildcard(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("V").unwrap();
-                                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                                     let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                                    insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                             }
@@ -17969,7 +17965,7 @@ pub fn parse_mf32_wildcard(
                                     }
                                     {
                                         let _scope = result.get_mut("sr_subsec").unwrap();
-                                        insert_indexed(_scope, var_p as f64 as i64, section_sr_subsec);
+                                        insert_indexed(_scope, var_p as f64 as i64, section_sr_subsec)?;
                                     }
                                 }
                             }
@@ -18013,7 +18009,7 @@ pub fn parse_mf32_wildcard(
                                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                             ofs += 1;
-                                            let _npl = cont.n1 as usize;
+                                            let _npl = records::read_count(cont.n1, "N1")?;
                                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                             ofs += _body_end;
@@ -18050,14 +18046,14 @@ pub fn parse_mf32_wildcard(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("Ek").unwrap();
-                                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                                 let _val = vals[vi];
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("Fk").unwrap();
-                                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                             }
@@ -18070,7 +18066,7 @@ pub fn parse_mf32_wildcard(
                                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                             ofs += 1;
-                                            let _npl = cont.n1 as usize;
+                                            let _npl = records::read_count(cont.n1, "N1")?;
                                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                             ofs += _body_end;
@@ -18106,7 +18102,7 @@ pub fn parse_mf32_wildcard(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("E").unwrap();
-                                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                             }
@@ -18124,9 +18120,9 @@ pub fn parse_mf32_wildcard(
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("F").unwrap();
-                                                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                                        if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                                         let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                                        insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                 }
@@ -18141,7 +18137,7 @@ pub fn parse_mf32_wildcard(
                                     }
                                     {
                                         let _scope = result.get_mut("lr_subsec").unwrap();
-                                        insert_indexed(_scope, var_p as f64 as i64, section_lr_subsec);
+                                        insert_indexed(_scope, var_p as f64 as i64, section_lr_subsec)?;
                                     }
                                 }
                             }
@@ -18186,7 +18182,7 @@ pub fn parse_mf32_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -18232,9 +18228,9 @@ pub fn parse_mf32_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DAP").unwrap();
-                                            if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -18325,7 +18321,7 @@ pub fn parse_mf32_wildcard(
                                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                             ofs += 1;
-                                            let _npl = cont.n1 as usize;
+                                            let _npl = records::read_count(cont.n1, "N1")?;
                                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                             ofs += _body_end;
@@ -18363,7 +18359,7 @@ pub fn parse_mf32_wildcard(
                                                 let _orig = _vals_with_origs[vi].1.clone();
                                                 {
                                                     let _scope = result.get_mut("ER").unwrap();
-                                                    insert_indexed(_scope, var_p as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                    insert_indexed(_scope, var_p as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                 }
                                                 vi += 1;
                                                 if (1_f64 as i64) <= (var_nch as f64 as i64) {
@@ -18375,9 +18371,9 @@ pub fn parse_mf32_wildcard(
                                                     let _orig = _vals_with_origs[vi].1.clone();
                                                     {
                                                         let _scope = result.get_mut("GAM").unwrap();
-                                                        if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts)); }
+                                                        if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts))?; }
                                                         let _scope = get_indexed_mut(_scope, var_q as f64 as i64).unwrap();
-                                                        insert_indexed(_scope, var_p as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                        insert_indexed(_scope, var_p as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                                     }
                                                     vi += 1;
                                                 }
@@ -18398,7 +18394,7 @@ pub fn parse_mf32_wildcard(
                                         }
                                         {
                                             let _scope = result.get_mut("j_group").unwrap();
-                                            insert_indexed(_scope, var_m as f64 as i64, section_j_group);
+                                            insert_indexed(_scope, var_m as f64 as i64, section_j_group)?;
                                         }
                                     }
                                 }
@@ -18409,7 +18405,7 @@ pub fn parse_mf32_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -18456,9 +18452,9 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("V").unwrap();
-                                                if !contains_indexed(_scope, var_p as f64 as i64) { insert_indexed(_scope, var_p as f64 as i64, make_container(parse_opts)); }
+                                                if !contains_indexed(_scope, var_p as f64 as i64) { insert_indexed(_scope, var_p as f64 as i64, make_container(parse_opts))?; }
                                                 let _scope = get_indexed_mut(_scope, var_p as f64 as i64).unwrap();
-                                                insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -18470,7 +18466,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("sr_subsec").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, section_sr_subsec);
+                                    insert_indexed(_scope, var_k as f64 as i64, section_sr_subsec)?;
                                 }
                             }
                         }
@@ -18543,7 +18539,7 @@ pub fn parse_mf32_wildcard(
                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                             ofs += 1;
-                            let _npl = cont.n1 as usize;
+                            let _npl = records::read_count(cont.n1, "N1")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                             ofs += _body_end;
@@ -18585,49 +18581,49 @@ pub fn parse_mf32_wildcard(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("ER").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("AJ").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("GT").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("GN").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("GG").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("GF").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DER").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 if !values_match(0_f64, vals[vi], parse_opts) {
@@ -18646,21 +18642,21 @@ pub fn parse_mf32_wildcard(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DGN").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DGG").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DGF").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                             }
@@ -18704,7 +18700,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("II").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(intg_rec.ii as i64));
+                                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(intg_rec.ii as i64))?;
                                 }
                                 var_ii = intg_rec.ii as f64;
                                 if !result.contains_key("JJ") {
@@ -18712,7 +18708,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("JJ").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(intg_rec.jj as i64));
+                                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(intg_rec.jj as i64))?;
                                 }
                                 var_jj = intg_rec.jj as f64;
                                 let kij_list = EndfValue::List(intg_rec.kij.iter().map(|&v| Some(EndfValue::Int(v))).collect());
@@ -18721,7 +18717,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("KIJ").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, kij_list);
+                                    insert_indexed(_scope, var_k as f64 as i64, kij_list)?;
                                 }
                             }
                         }
@@ -18756,7 +18752,7 @@ pub fn parse_mf32_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -18798,7 +18794,7 @@ pub fn parse_mf32_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("DAP").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -18811,7 +18807,7 @@ pub fn parse_mf32_wildcard(
                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                             ofs += 1;
-                            let _npl = cont.n1 as usize;
+                            let _npl = records::read_count(cont.n1, "N1")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                             ofs += _body_end;
@@ -18857,49 +18853,49 @@ pub fn parse_mf32_wildcard(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("ER").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("AJ").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("GN").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("GG").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("GFA").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("GFB").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DER").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 if !values_match(0_f64, vals[vi], parse_opts) {
@@ -18912,28 +18908,28 @@ pub fn parse_mf32_wildcard(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DGN").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DGG").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DGFA").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("DGFB").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                             }
@@ -18977,7 +18973,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("II").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(intg_rec.ii as i64));
+                                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(intg_rec.ii as i64))?;
                                 }
                                 var_ii = intg_rec.ii as f64;
                                 if !result.contains_key("JJ") {
@@ -18985,7 +18981,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("JJ").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(intg_rec.jj as i64));
+                                    insert_indexed(_scope, var_k as f64 as i64, EndfValue::Int(intg_rec.jj as i64))?;
                                 }
                                 var_jj = intg_rec.jj as f64;
                                 let kij_list = EndfValue::List(intg_rec.kij.iter().map(|&v| Some(EndfValue::Int(v))).collect());
@@ -18994,7 +18990,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("KIJ").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, kij_list);
+                                    insert_indexed(_scope, var_k as f64 as i64, kij_list)?;
                                 }
                             }
                         }
@@ -19032,7 +19028,7 @@ pub fn parse_mf32_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -19079,9 +19075,9 @@ pub fn parse_mf32_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DAP").unwrap();
-                                            if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_n as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -19095,7 +19091,7 @@ pub fn parse_mf32_wildcard(
                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                             ofs += 1;
-                            let _npl = cont.n1 as usize;
+                            let _npl = records::read_count(cont.n1, "N1")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                             ofs += _body_end;
@@ -19143,84 +19139,84 @@ pub fn parse_mf32_wildcard(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("MA").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("MB").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("ZA").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("ZB").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("IA").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("IB").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("Q").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("PNT").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("SHF").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("MT").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("PA").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                                 let _val = vals[vi];
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("PB").unwrap();
-                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                             }
@@ -19238,7 +19234,7 @@ pub fn parse_mf32_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -19279,42 +19275,42 @@ pub fn parse_mf32_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("PPI").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("L").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("SCH").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("BND").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("APE").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("APT").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -19326,7 +19322,7 @@ pub fn parse_mf32_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -19369,7 +19365,7 @@ pub fn parse_mf32_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("ER").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         if (1_f64 as i64) <= (var_nch as f64 as i64) {
@@ -19381,9 +19377,9 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("GAM").unwrap();
-                                                if !contains_indexed(_scope, var_p as f64 as i64) { insert_indexed(_scope, var_p as f64 as i64, make_container(parse_opts)); }
+                                                if !contains_indexed(_scope, var_p as f64 as i64) { insert_indexed(_scope, var_p as f64 as i64, make_container(parse_opts))?; }
                                                 let _scope = get_indexed_mut(_scope, var_p as f64 as i64).unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -19400,7 +19396,7 @@ pub fn parse_mf32_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("DER").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         if (1_f64 as i64) <= (var_nch as f64 as i64) {
@@ -19412,9 +19408,9 @@ pub fn parse_mf32_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("DGAM").unwrap();
-                                                if !contains_indexed(_scope, var_p as f64 as i64) { insert_indexed(_scope, var_p as f64 as i64, make_container(parse_opts)); }
+                                                if !contains_indexed(_scope, var_p as f64 as i64) { insert_indexed(_scope, var_p as f64 as i64, make_container(parse_opts))?; }
                                                 let _scope = get_indexed_mut(_scope, var_p as f64 as i64).unwrap();
-                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -19435,7 +19431,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("j_group").unwrap();
-                                    insert_indexed(_scope, var_q as f64 as i64, section_j_group);
+                                    insert_indexed(_scope, var_q as f64 as i64, section_j_group)?;
                                 }
                             }
                         }
@@ -19478,7 +19474,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("II").unwrap();
-                                    insert_indexed(_scope, var_q as f64 as i64, EndfValue::Int(intg_rec.ii as i64));
+                                    insert_indexed(_scope, var_q as f64 as i64, EndfValue::Int(intg_rec.ii as i64))?;
                                 }
                                 var_ii = intg_rec.ii as f64;
                                 if !result.contains_key("JJ") {
@@ -19486,7 +19482,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("JJ").unwrap();
-                                    insert_indexed(_scope, var_q as f64 as i64, EndfValue::Int(intg_rec.jj as i64));
+                                    insert_indexed(_scope, var_q as f64 as i64, EndfValue::Int(intg_rec.jj as i64))?;
                                 }
                                 var_jj = intg_rec.jj as f64;
                                 let kij_list = EndfValue::List(intg_rec.kij.iter().map(|&v| Some(EndfValue::Int(v))).collect());
@@ -19495,7 +19491,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("KIJ").unwrap();
-                                    insert_indexed(_scope, var_q as f64 as i64, kij_list);
+                                    insert_indexed(_scope, var_q as f64 as i64, kij_list)?;
                                 }
                             }
                         }
@@ -19541,7 +19537,7 @@ pub fn parse_mf32_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -19582,42 +19578,42 @@ pub fn parse_mf32_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("D").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("AJ").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("GN0").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("GG").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("GF").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("GX").unwrap();
-                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -19628,7 +19624,7 @@ pub fn parse_mf32_wildcard(
                                 }
                                 {
                                     let _scope = result.get_mut("l_group").unwrap();
-                                    insert_indexed(_scope, var_q as f64 as i64, section_l_group);
+                                    insert_indexed(_scope, var_q as f64 as i64, section_l_group)?;
                                 }
                             }
                         }
@@ -19639,7 +19635,7 @@ pub fn parse_mf32_wildcard(
                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                             ofs += 1;
-                            let _npl = cont.n1 as usize;
+                            let _npl = records::read_count(cont.n1, "N1")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                             ofs += _body_end;
@@ -19683,9 +19679,9 @@ pub fn parse_mf32_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("RV").unwrap();
-                                        if !contains_indexed(_scope, var_p as f64 as i64) { insert_indexed(_scope, var_p as f64 as i64, make_container(parse_opts)); }
+                                        if !contains_indexed(_scope, var_p as f64 as i64) { insert_indexed(_scope, var_p as f64 as i64, make_container(parse_opts))?; }
                                         let _scope = get_indexed_mut(_scope, var_p as f64 as i64).unwrap();
-                                        insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -19698,7 +19694,7 @@ pub fn parse_mf32_wildcard(
                     }
                     {
                         let _scope = result.get_mut("range").unwrap();
-                        insert_indexed(_scope, var_j as f64 as i64, section_range);
+                        insert_indexed(_scope, var_j as f64 as i64, section_range)?;
                     }
                 }
             }
@@ -19708,7 +19704,7 @@ pub fn parse_mf32_wildcard(
             }
             {
                 let _scope = result.get_mut("isotope").unwrap();
-                insert_indexed(_scope, var_i as f64 as i64, section_isotope);
+                insert_indexed(_scope, var_i as f64 as i64, section_isotope)?;
             }
         }
     }
@@ -20427,7 +20423,7 @@ pub fn parse_mf33_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -20464,14 +20460,14 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("C").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("XMT").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20484,7 +20480,7 @@ pub fn parse_mf33_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -20525,14 +20521,14 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("WE").unwrap();
-                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20544,7 +20540,7 @@ pub fn parse_mf33_wildcard(
                         }
                         {
                             let _scope = result.get_mut("nc_subsection").unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, section_nc_subsection);
+                            insert_indexed(_scope, var_m as f64 as i64, section_nc_subsection)?;
                         }
                     }
                 }
@@ -20624,7 +20620,7 @@ pub fn parse_mf33_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -20661,14 +20657,14 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Ek").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Fk").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20682,14 +20678,14 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("El").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("Fl").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20702,7 +20698,7 @@ pub fn parse_mf33_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -20738,7 +20734,7 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20756,9 +20752,9 @@ pub fn parse_mf33_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -20772,7 +20768,7 @@ pub fn parse_mf33_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -20808,7 +20804,7 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20826,9 +20822,9 @@ pub fn parse_mf33_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_kp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -20842,7 +20838,7 @@ pub fn parse_mf33_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -20880,7 +20876,7 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("ER").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20893,7 +20889,7 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("EC").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20911,9 +20907,9 @@ pub fn parse_mf33_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts)); }
+                                            if !contains_indexed(_scope, var_k as f64 as i64) { insert_indexed(_scope, var_k as f64 as i64, make_container(parse_opts))?; }
                                             let _scope = get_indexed_mut(_scope, var_k as f64 as i64).unwrap();
-                                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -20927,7 +20923,7 @@ pub fn parse_mf33_wildcard(
                                 let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                 let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                 ofs += 1;
-                                let _npl = cont.n1 as usize;
+                                let _npl = records::read_count(cont.n1, "N1")?;
                                 let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                 let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                 ofs += _body_end;
@@ -20964,14 +20960,14 @@ pub fn parse_mf33_wildcard(
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("E").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                     let _val = vals[vi];
                                     let _orig = _vals_with_origs[vi].1.clone();
                                     {
                                         let _scope = result.get_mut("F").unwrap();
-                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                        insert_indexed(_scope, var_k as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                     }
                                     vi += 1;
                                 }
@@ -20983,7 +20979,7 @@ pub fn parse_mf33_wildcard(
                         }
                         {
                             let _scope = result.get_mut("ni_subsection").unwrap();
-                            insert_indexed(_scope, var_m as f64 as i64, section_ni_subsection);
+                            insert_indexed(_scope, var_m as f64 as i64, section_ni_subsection)?;
                         }
                     }
                 }
@@ -20993,7 +20989,7 @@ pub fn parse_mf33_wildcard(
                 }
                 {
                     let _scope = result.get_mut("subsection").unwrap();
-                    insert_indexed(_scope, var_n as f64 as i64, section_subsection);
+                    insert_indexed(_scope, var_n as f64 as i64, section_subsection)?;
                 }
             }
         }
@@ -21277,14 +21273,14 @@ pub fn parse_mf34_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("L").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                             }
                             if !result.contains_key("L1") {
                                 result.insert("L1", make_container(parse_opts));
                             }
                             {
                                 let _scope = result.get_mut("L1").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                             }
                             var_lct = cont.n1 as f64;
                             result.insert("LCT", EndfValue::Int(var_lct as i64));
@@ -21293,7 +21289,7 @@ pub fn parse_mf34_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("NI").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                             }
                         }
                     } else {
@@ -21318,14 +21314,14 @@ pub fn parse_mf34_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("L").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                             }
                             if !result.contains_key("L1") {
                                 result.insert("L1", make_container(parse_opts));
                             }
                             {
                                 let _scope = result.get_mut("L1").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                             }
                             if !values_match(0_f64, cont.n1 as f64, parse_opts) {
                                 if !parse_opts.ignore_zero_mismatch {
@@ -21337,7 +21333,7 @@ pub fn parse_mf34_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("NI").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                             }
                         }
                     }
@@ -21350,7 +21346,7 @@ pub fn parse_mf34_wildcard(
                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                             ofs += 1;
-                            let _npl = cont.n1 as usize;
+                            let _npl = records::read_count(cont.n1, "N1")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                             ofs += _body_end;
@@ -21372,10 +21368,10 @@ pub fn parse_mf34_wildcard(
                             {
                                 let _scope = result.get_mut("LS").unwrap();
                                 if !contains_indexed(_scope, var_n as f64 as i64) {
-                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                             }
                             if !result.contains_key("LB") {
                                 result.insert("LB", make_container(parse_opts));
@@ -21383,10 +21379,10 @@ pub fn parse_mf34_wildcard(
                             {
                                 let _scope = result.get_mut("LB").unwrap();
                                 if !contains_indexed(_scope, var_n as f64 as i64) {
-                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                             }
                             if !result.contains_key("NT") {
                                 result.insert("NT", make_container(parse_opts));
@@ -21394,10 +21390,10 @@ pub fn parse_mf34_wildcard(
                             {
                                 let _scope = result.get_mut("NT").unwrap();
                                 if !contains_indexed(_scope, var_n as f64 as i64) {
-                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
                             }
                             if !result.contains_key("NE") {
                                 result.insert("NE", make_container(parse_opts));
@@ -21405,10 +21401,10 @@ pub fn parse_mf34_wildcard(
                             {
                                 let _scope = result.get_mut("NE").unwrap();
                                 if !contains_indexed(_scope, var_n as f64 as i64) {
-                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                             }
 
                             let mut vi: usize = 0;
@@ -21421,11 +21417,11 @@ pub fn parse_mf34_wildcard(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("Data").unwrap();
-                                    if !contains_indexed(_scope, var_n as f64 as i64) { insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts)); }
+                                    if !contains_indexed(_scope, var_n as f64 as i64) { insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?; }
                                     let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                     let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                    insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                             }
@@ -21482,14 +21478,14 @@ pub fn parse_mf34_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("L").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                             }
                             if !result.contains_key("L1") {
                                 result.insert("L1", make_container(parse_opts));
                             }
                             {
                                 let _scope = result.get_mut("L1").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                             }
                             var_lct = cont.n1 as f64;
                             result.insert("LCT", EndfValue::Int(var_lct as i64));
@@ -21498,7 +21494,7 @@ pub fn parse_mf34_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("NI").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                             }
                         }
                     } else {
@@ -21523,14 +21519,14 @@ pub fn parse_mf34_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("L").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                             }
                             if !result.contains_key("L1") {
                                 result.insert("L1", make_container(parse_opts));
                             }
                             {
                                 let _scope = result.get_mut("L1").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                             }
                             if !values_match(0_f64, cont.n1 as f64, parse_opts) {
                                 if !parse_opts.ignore_zero_mismatch {
@@ -21542,7 +21538,7 @@ pub fn parse_mf34_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("NI").unwrap();
-                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                                insert_indexed(_scope, var_n as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                             }
                         }
                     }
@@ -21555,7 +21551,7 @@ pub fn parse_mf34_wildcard(
                             let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                             let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                             ofs += 1;
-                            let _npl = cont.n1 as usize;
+                            let _npl = records::read_count(cont.n1, "N1")?;
                             let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                             let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                             ofs += _body_end;
@@ -21577,10 +21573,10 @@ pub fn parse_mf34_wildcard(
                             {
                                 let _scope = result.get_mut("LS").unwrap();
                                 if !contains_indexed(_scope, var_n as f64 as i64) {
-                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.l1 as i64));
+                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.l1 as i64))?;
                             }
                             if !result.contains_key("LB") {
                                 result.insert("LB", make_container(parse_opts));
@@ -21588,10 +21584,10 @@ pub fn parse_mf34_wildcard(
                             {
                                 let _scope = result.get_mut("LB").unwrap();
                                 if !contains_indexed(_scope, var_n as f64 as i64) {
-                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.l2 as i64));
+                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.l2 as i64))?;
                             }
                             if !result.contains_key("NT") {
                                 result.insert("NT", make_container(parse_opts));
@@ -21599,10 +21595,10 @@ pub fn parse_mf34_wildcard(
                             {
                                 let _scope = result.get_mut("NT").unwrap();
                                 if !contains_indexed(_scope, var_n as f64 as i64) {
-                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.n1 as i64));
+                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.n1 as i64))?;
                             }
                             if !result.contains_key("NE") {
                                 result.insert("NE", make_container(parse_opts));
@@ -21610,10 +21606,10 @@ pub fn parse_mf34_wildcard(
                             {
                                 let _scope = result.get_mut("NE").unwrap();
                                 if !contains_indexed(_scope, var_n as f64 as i64) {
-                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts));
+                                    insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?;
                                 }
                                 let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.n2 as i64));
+                                insert_indexed(_scope, var_m as f64 as i64, EndfValue::Int(cont.n2 as i64))?;
                             }
 
                             let mut vi: usize = 0;
@@ -21626,11 +21622,11 @@ pub fn parse_mf34_wildcard(
                                 let _orig = _vals_with_origs[vi].1.clone();
                                 {
                                     let _scope = result.get_mut("Data").unwrap();
-                                    if !contains_indexed(_scope, var_n as f64 as i64) { insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts)); }
+                                    if !contains_indexed(_scope, var_n as f64 as i64) { insert_indexed(_scope, var_n as f64 as i64, make_container(parse_opts))?; }
                                     let _scope = get_indexed_mut(_scope, var_n as f64 as i64).unwrap();
-                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts)); }
+                                    if !contains_indexed(_scope, var_m as f64 as i64) { insert_indexed(_scope, var_m as f64 as i64, make_container(parse_opts))?; }
                                     let _scope = get_indexed_mut(_scope, var_m as f64 as i64).unwrap();
-                                    insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                    insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                 }
                                 vi += 1;
                             }
@@ -21644,7 +21640,7 @@ pub fn parse_mf34_wildcard(
             }
             {
                 let _scope = result.get_mut("subsection").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, section_subsection);
+                insert_indexed(_scope, var_k as f64 as i64, section_subsection)?;
             }
         }
     }
@@ -21806,7 +21802,7 @@ pub fn parse_mf35_wildcard(
                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                     ofs += 1;
-                    let _npl = cont.n1 as usize;
+                    let _npl = records::read_count(cont.n1, "N1")?;
                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                     ofs += _body_end;
@@ -21835,7 +21831,7 @@ pub fn parse_mf35_wildcard(
                         let _orig = _vals_with_origs[vi].1.clone();
                         {
                             let _scope = result.get_mut("E").unwrap();
-                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                         }
                         vi += 1;
                     }
@@ -21853,9 +21849,9 @@ pub fn parse_mf35_wildcard(
                             let _orig = _vals_with_origs[vi].1.clone();
                             {
                                 let _scope = result.get_mut("F").unwrap();
-                                if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts)); }
+                                if !contains_indexed(_scope, var_i as f64 as i64) { insert_indexed(_scope, var_i as f64 as i64, make_container(parse_opts))?; }
                                 let _scope = get_indexed_mut(_scope, var_i as f64 as i64).unwrap();
-                                insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                insert_indexed(_scope, var_j as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                             }
                             vi += 1;
                         }
@@ -21868,7 +21864,7 @@ pub fn parse_mf35_wildcard(
             }
             {
                 let _scope = result.get_mut("subsection").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, section_subsection);
+                insert_indexed(_scope, var_k as f64 as i64, section_subsection)?;
             }
         }
     }
@@ -22125,7 +22121,7 @@ pub fn parse_mf40_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -22162,14 +22158,14 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("C").unwrap();
-                                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("XMT").unwrap();
-                                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22216,7 +22212,7 @@ pub fn parse_mf40_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -22257,14 +22253,14 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("E").unwrap();
-                                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("WE").unwrap();
-                                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_i as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22276,7 +22272,7 @@ pub fn parse_mf40_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("nc_subsubsubsec").unwrap();
-                                insert_indexed(_scope, var_j as f64 as i64, section_nc_subsubsubsec);
+                                insert_indexed(_scope, var_j as f64 as i64, section_nc_subsubsubsec)?;
                             }
                         }
                     }
@@ -22356,7 +22352,7 @@ pub fn parse_mf40_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -22393,14 +22389,14 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("Ek").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("Fk").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22414,14 +22410,14 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("El").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("Fl").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22434,7 +22430,7 @@ pub fn parse_mf40_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -22469,7 +22465,7 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("E").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22487,9 +22483,9 @@ pub fn parse_mf40_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("F").unwrap();
-                                                if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts)); }
+                                                if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts))?; }
                                                 let _scope = get_indexed_mut(_scope, var_q as f64 as i64).unwrap();
-                                                insert_indexed(_scope, var_qp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_qp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -22503,7 +22499,7 @@ pub fn parse_mf40_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -22538,7 +22534,7 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("E").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22556,9 +22552,9 @@ pub fn parse_mf40_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("F").unwrap();
-                                                if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts)); }
+                                                if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts))?; }
                                                 let _scope = get_indexed_mut(_scope, var_q as f64 as i64).unwrap();
-                                                insert_indexed(_scope, var_qp as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_qp as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -22572,7 +22568,7 @@ pub fn parse_mf40_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -22610,7 +22606,7 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("ER").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22623,7 +22619,7 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("EC").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22641,9 +22637,9 @@ pub fn parse_mf40_wildcard(
                                             let _orig = _vals_with_origs[vi].1.clone();
                                             {
                                                 let _scope = result.get_mut("F").unwrap();
-                                                if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts)); }
+                                                if !contains_indexed(_scope, var_q as f64 as i64) { insert_indexed(_scope, var_q as f64 as i64, make_container(parse_opts))?; }
                                                 let _scope = get_indexed_mut(_scope, var_q as f64 as i64).unwrap();
-                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                                insert_indexed(_scope, var_l as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                             }
                                             vi += 1;
                                         }
@@ -22657,7 +22653,7 @@ pub fn parse_mf40_wildcard(
                                     let (cont, _ctrl) = read_cont(_line_ref_str, read_opts)?;
                                     let _cont_origs = extract_cont_originals(_line_ref_str, read_opts);
                                     ofs += 1;
-                                    let _npl = cont.n1 as usize;
+                                    let _npl = records::read_count(cont.n1, "N1")?;
                                     let _body_lines: Vec<&str> = lines[ofs..].iter().map(|s| s.as_str()).collect();
                                     let (_vals_with_origs, _body_end) = if _npl > 0 { read_endf_numbers(&_body_lines, _npl, 0, read_opts)? } else { (Vec::new(), 0) };
                                     ofs += _body_end;
@@ -22694,14 +22690,14 @@ pub fn parse_mf40_wildcard(
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("E").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                         let _val = vals[vi];
                                         let _orig = _vals_with_origs[vi].1.clone();
                                         {
                                             let _scope = result.get_mut("F").unwrap();
-                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig));
+                                            insert_indexed(_scope, var_q as f64 as i64, f64_to_endf_value_preserved(_val, _orig))?;
                                         }
                                         vi += 1;
                                     }
@@ -22713,7 +22709,7 @@ pub fn parse_mf40_wildcard(
                             }
                             {
                                 let _scope = result.get_mut("ni_subsubsubsec").unwrap();
-                                insert_indexed(_scope, var_j as f64 as i64, section_ni_subsubsubsec);
+                                insert_indexed(_scope, var_j as f64 as i64, section_ni_subsubsubsec)?;
                             }
                         }
                     }
@@ -22723,7 +22719,7 @@ pub fn parse_mf40_wildcard(
                     }
                     {
                         let _scope = result.get_mut("subsubsec").unwrap();
-                        insert_indexed(_scope, var_i as f64 as i64, section_subsubsec);
+                        insert_indexed(_scope, var_i as f64 as i64, section_subsubsec)?;
                     }
                 }
             }
@@ -22733,7 +22729,7 @@ pub fn parse_mf40_wildcard(
             }
             {
                 let _scope = result.get_mut("subsection").unwrap();
-                insert_indexed(_scope, var_k as f64 as i64, section_subsection);
+                insert_indexed(_scope, var_k as f64 as i64, section_subsection)?;
             }
         }
     }

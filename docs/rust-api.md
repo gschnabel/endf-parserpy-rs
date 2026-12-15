@@ -2,7 +2,9 @@
 
 A recipe-driven toolkit for reading, writing, and modifying ENDF-6 nuclear
 data files. Parses ENDF files into structured data using a formal grammar of
-ENDF recipes, and writes them back with lossless roundtrip fidelity.
+ENDF recipes, and writes them back as ENDF-6 text. By default, floats are
+reformatted to fit the 11-character fields; enable `preserve_value_strings` to
+keep the original text of unchanged floats.
 
 ## Quick Start
 
@@ -47,7 +49,7 @@ use endf::parser::EndfParser;
 let parser = EndfParser::new()?;                       // defaults
 let parser = EndfParser::builder()                     // custom
     .ignore_number_mismatch(true)
-    .width(11)
+    .endf_format("jendl")
     .build()?;
 ```
 
@@ -55,12 +57,20 @@ let parser = EndfParser::builder()                     // custom
 
 | Method | Description |
 |--------|-------------|
-| `new() -> EndfResult<Self>` | Create with default settings (ENDF-6 format). |
+| `new() -> EndfResult<Self>` | Create with default settings (recipe format `endf6-ext`). |
 | `builder() -> EndfParserBuilder` | Create a configuration builder. |
 | `parse(&self, input: &str) -> EndfResult<EndfValue>` | Parse ENDF text into a nested dictionary. |
 | `parse_file(&self, path: &Path) -> EndfResult<EndfValue>` | Parse an ENDF file from disk. |
 | `write(&self, data: &EndfValue) -> EndfResult<String>` | Write structured data back to ENDF-6 text. |
-| `write_file(&self, path: &Path, data: &EndfValue) -> EndfResult<()>` | Write to a file on disk. |
+| `write_file(&self, path: &Path, data: &EndfValue) -> EndfResult<()>` | Write to a new file. Fails with `FileExists` if the file already exists. |
+| `write_file_overwrite(&self, path: &Path, data: &EndfValue) -> EndfResult<()>` | Write to a file, replacing an existing one. |
+
+The methods `parse_filtered`, `parse_file_filtered`, `write_filtered`,
+`write_file_filtered` and `write_file_filtered_overwrite` take an additional
+`&SectionFilter` that selects the MF/MT sections to process. With the `parallel`
+feature (on by default), `parse_parallel` and `parse_file_parallel` parse
+sections on several threads; they always keep sections that fail to parse as raw
+strings.
 
 ---
 
@@ -72,7 +82,7 @@ Fluent builder for `EndfParser`. All methods return `Self` and can be chained.
 
 ```rust
 let parser = EndfParser::builder()
-    .endf_format("endf6")           // recipe flavour
+    .endf_format("endf6-ext")       // recipe flavour
     .ignore_number_mismatch(true)   // tolerate DesiredNumber mismatches
     .ignore_zero_mismatch(true)     // tolerate non-zero where 0 expected
     .abuse_signpos(true)            // extra precision for positive numbers
@@ -108,9 +118,9 @@ let parser = EndfParser::builder()
 
 | Method | Default | Description |
 |--------|---------|-------------|
-| `abuse_signpos(bool)` | `true` | Use the sign position for an extra digit on positive numbers (7 significant digits instead of 6). |
-| `skip_intzero(bool)` | `true` | Omit leading zero in decimals: `0.12` → `.12`. |
-| `prefer_noexp(bool)` | `true` | Use fixed-point notation when it is at least as precise as scientific. |
+| `abuse_signpos(bool)` | `false` | Use the sign position for an extra digit on positive numbers: `1.2345678+7` instead of ` 1.234568+7`. |
+| `skip_intzero(bool)` | `false` | Omit leading zero in decimals: `0.12` → `.12`. Only has an effect together with `prefer_noexp`. |
+| `prefer_noexp(bool)` | `false` | Use fixed-point notation when it is at least as precise as scientific. |
 | `keep_e(bool)` | `false` | Keep the `E` in scientific notation. When `false` (default), writes `1.23+7` instead of `1.23E+7`. |
 | `include_linenum(bool)` | `true` | Append 5-digit line numbers (wrapping at 99999). |
 | `strict_datatypes(bool)` | `false` | Error if a float value cannot be exactly converted to integer when an integer is required. |
@@ -120,7 +130,7 @@ let parser = EndfParser::builder()
 
 | Method | Default | Description |
 |--------|---------|-------------|
-| `endf_format(&str)` | `"endf6"` | Select recipe flavour: `"endf6"`, `"endf6-ext"`, `"jendl"`, `"pendf"`, `"errorr"`. |
+| `endf_format(&str)` | `"endf6-ext"` | Select recipe flavour: `"endf6"`, `"endf6-ext"`, `"jendl"`, `"pendf"`, `"errorr"`. |
 | `recipes_dir(impl Into<PathBuf>)` | *none* | Load recipes from a directory at runtime (overrides `endf_format`). |
 
 ---
@@ -131,18 +141,22 @@ let parser = EndfParser::builder()
 
 The dynamic value type representing all ENDF data. ENDF data is inherently
 heterogeneous — the same structure can contain integers, floats, strings,
-nested dictionaries, arrays, and interpolation tables.
+nested dictionaries, and arrays.
 
 #### Variants
 
 | Variant | Rust Type | Description |
 |---------|-----------|-------------|
-| `Int(i64)` | integer | Control fields, counters, flags (MAT, MF, MT, NR, NP, ...) |
+| `Int(i64)` | integer | Control fields, counters, flags (MAT, MF, MT, LR, ...), and other numbers read from a file that are whole, such as ZA = 29063 |
 | `Float(f64)` | float | Physical quantities (cross sections, energies, ...) |
+| `PreservedFloat(f64, String)` | float with original text | Replaces `Float` for parsed values when `preserve_value_strings` is enabled |
 | `Str(String)` | string | TEXT record content, or unparsed raw section lines |
 | `Dict(IndexMap<EndfKey, EndfValue>)` | ordered map | Sections, variable collections, MF/MT containers |
-| `List(Vec<Option<EndfValue>>)` | dense list | Arrays in list mode (with `None` for gaps) |
-| `Table(EndfTable)` | table struct | TAB1/TAB2 interpolation tables |
+| `List(Vec<Option<EndfValue>>)` | dense list | The columns of TAB1/TAB2 tables (`NBT`, `INT`, `E`, `xs`, ...), and indexed arrays in `ArrayType::List` mode (with `None` for gaps) |
+
+`IndexMap` stands for `FxIndexMap`, an `indexmap::IndexMap` with a faster
+hasher. Because whole numbers are returned as `Int`, use `as_float()` rather than
+matching on `Float` to read a physical quantity.
 
 #### Data Structure
 
@@ -153,7 +167,7 @@ EndfValue::Dict {
     EndfKey::Int(mf) => EndfValue::Dict {       // MF level
         EndfKey::Int(mt) => EndfValue::Dict {    // MT level (section)
             EndfKey::Str("MAT")  => EndfValue::Int(2925),
-            EndfKey::Str("ZA")   => EndfValue::Float(29063.0),
+            EndfKey::Str("ZA")   => EndfValue::Int(29063),
             EndfKey::Str("AWR")  => EndfValue::Float(62.389),
             EndfKey::Str("xstable") => EndfValue::Dict {    // named subsection
                 EndfKey::Str("NBT") => EndfValue::List([...]),
@@ -188,7 +202,6 @@ EndfValue::from("text")      // Str
 | `as_dict_mut()` | `Option<&mut IndexMap<...>>` | Extract as mutable dictionary. |
 | `as_list()` | `Option<&Vec<Option<EndfValue>>>` | Extract as list. |
 | `as_list_mut()` | `Option<&mut Vec<...>>` | Extract as mutable list. |
-| `as_table()` | `Option<&EndfTable>` | Extract as interpolation table. |
 | `is_dict()` | `bool` | Type check. |
 | `is_list()` | `bool` | Type check. |
 
@@ -204,7 +217,8 @@ data.contains_key("AWR")
 
 // By path (slash-separated, integers auto-detected)
 data.get_path("3/1/QM")            // MF=3 → MT=1 → QM
-data.set_path("3/1/QM", value)     // creates intermediate dicts
+data.set_path("3/1/QM", value)     // creates intermediate dicts; returns false
+                                   // (no change) if a value on the path is not a dict
 ```
 
 #### Serialization
@@ -225,12 +239,12 @@ Produces:
 {
   "3": {
     "1": {
-      "ZA": 1001,
       "AWR": 0.9991673,
+      "ZA": 1001,
       "xstable": {
-        "NBT": [2],
+        "E": [0.00001, 20000000.5],
         "INT": [2],
-        "E": [1e-5, 20000000.0],
+        "NBT": [2],
         "xs": [20.436, 0.548]
       }
     }
@@ -238,7 +252,9 @@ Produces:
 }
 ```
 
-Integer dict keys become string keys (JSON requirement). On deserialization,
+In the JSON text, keys are sorted as text, so MF 12 comes before MF 2. Integer
+keys are restored in ascending order, so sections are written in the correct
+order. Integer dict keys become string keys (JSON requirement). On deserialization,
 numeric-looking keys are restored as `EndfKey::Int`.
 
 **Lossless (serde-derived):** Preserves exact type information.
@@ -269,39 +285,15 @@ let k4: EndfKey = "AWR".into();      // From<&str>
 
 ---
 
-### `EndfTable`
-
-**Module:** `endf::value`
-
-Interpolation table from TAB1 or TAB2 records.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `nbt` | `Vec<i64>` | Interpolation region boundaries |
-| `int` | `Vec<i64>` | Interpolation type codes |
-| `x` | `Vec<f64>` | Independent variable (energy). Empty for TAB2. |
-| `y` | `Vec<f64>` | Dependent variable (cross section). Empty for TAB2. |
-
-```rust
-let table = EndfTable::new_tab1(
-    vec![3],           // NBT
-    vec![2],           // INT (lin-lin)
-    vec![1.0, 2.0, 3.0], // energies
-    vec![0.1, 0.2, 0.3], // cross sections
-);
-assert!(table.is_tab1());
-```
-
----
-
 ### `EndfFloat`
 
 **Module:** `endf::endf_float`
 
-A float that optionally preserves its original ENDF field string for
-lossless roundtrip. Backs the `preserve_value_strings` option; when that
-option is enabled, parsed floats are returned as `EndfValue::PreservedFloat`
-carrying the original string, which the writer emits verbatim.
+A float that optionally keeps its original ENDF field string. It is used by
+`fortstr_to_endf_float` and `endf_float_to_fortstr` in `endf::fortran`, which
+read and write single fields. Parsed files do not contain this type: with
+`preserve_value_strings`, the parser returns `EndfValue::PreservedFloat`
+instead.
 
 ```rust
 let ef = EndfFloat::new(1.23456e7, Some("1.23456+7".to_string()));
@@ -321,11 +313,16 @@ All errors are variants of the `EndfError` enum. Key variants:
 |---------|------|
 | `InvalidFloat` | A number field cannot be parsed as a float. |
 | `InvalidInteger` | A number field cannot be parsed as an integer. |
-| `NumberMismatch` | A field value does not match the recipe expectation. |
+| `NumberMismatch` | A field value does not match the number expected by the recipe. |
+| `InconsistentVariableAssignment` | A variable occurs in several places with different values. |
 | `VariableNotFound` | A required variable is missing from the data dictionary. |
-| `MissingSection` | A required section is missing during write. |
-| `UnexpectedEndOfInput` | The file ends before the recipe is satisfied. |
-| `RecipeParse` | A recipe file has a syntax error. |
+| `MissingSection` | A required named subsection (e.g. `xstable`) is missing from the data dictionary. |
+| `UnexpectedEndOfInput` | The file ends before the recipe is satisfied, or a count field asks for more values than the input holds. |
+| `NegativeCount` | A count field (e.g. NR, NP, NPL) in a record is negative. |
+| `NegativeIndex` | A negative array index would be stored in a list (`ArrayType::List`). |
+| `RecipeParse` | A recipe has a syntax error, the recipe format is unknown, or there is no recipe for a section. |
+| `Stop` | The recipe does not support the data (a `stop` statement was reached). |
+| `FileExists` | `write_file` would overwrite an existing file. |
 | `Io` | An underlying I/O error (wraps `std::io::Error`). |
 
 The type alias `EndfResult<T>` is `Result<T, EndfError>`.
@@ -347,12 +344,16 @@ let cat = RecipeCatalogue::endf6()?;
 let cat = RecipeCatalogue::endf6_ext()?;
 let cat = RecipeCatalogue::for_format("jendl")?;
 
-// Runtime loading
+// Runtime loading of files named endf_recipe_mfX.recipe or endf_recipe_mfX_mtY.recipe
 let cat = RecipeCatalogue::load_from_dir(Path::new("my_recipes/"))?;
 
 // Manual construction
 let mut cat = RecipeCatalogue::new();
-cat.add_recipe_from_str(3, -1, "[MAT,MF,MT/ ZA,AWR,0,LR,NR,NP/ E / xs]TAB1\nSEND\n")?;
+cat.add_recipe_from_str(3, -1, "\
+[MAT, 3, MT/ ZA, AWR, 0, 0, 0, 0]HEAD
+[MAT, 3, MT/ QM, QI, 0, LR, NR, NP/ E / xs]TAB1 (xstable)
+SEND
+")?;
 
 // Lookup (exact match, then wildcard MT=-1)
 let recipe = cat.get(3, 102);   // looks for (3,102) then (3,-1)
@@ -363,9 +364,9 @@ Supported built-in formats:
 | Format | Description |
 |--------|-------------|
 | `"endf6"` | Strict ENDF-6 standard |
-| `"endf6-ext"` | Extended ENDF-6 (tolerates common deviations) |
-| `"jendl"` | JENDL library conventions |
-| `"pendf"` | Processed ENDF (NJOY output) |
+| `"endf6-ext"` | Default: ENDF-6 plus obsolete MF4 transformation matrices (LVT) and JENDL's MF8/MT457 |
+| `"jendl"` | ENDF-6 with JENDL's MF8/MT457 |
+| `"pendf"` | Pointwise ENDF (NJOY output) |
 | `"errorr"` | ERRORR covariance format |
 
 ---
@@ -387,15 +388,19 @@ format, this produces clean JSON that is easy to read and edit by hand.
 **Key mapping rules:**
 - `EndfKey::Int(n)` → JSON key `"n"` (string). On read-back, numeric strings become `Int` keys.
 - `EndfKey::Str(s)` → JSON key `"s"`. On read-back, non-numeric strings become `Str` keys.
-- `EndfValue::Int(n)` → JSON integer. On read-back, exact integers restore as `Int`.
-- `EndfValue::Float(f)` → JSON number. On read-back, non-integer numbers restore as `Float`.
+- `EndfValue::Int(n)` → JSON integer. On read-back, numbers without a decimal point or exponent restore as `Int`.
+- `EndfValue::Float(f)` → JSON number, always with a decimal point or exponent. On read-back, it restores as `Float`.
+- `EndfValue::PreservedFloat(f, s)` → the same as `Float`; the original text is lost.
 - `EndfValue::List` with `None` entries → JSON array with `null`.
+- NaN and infinity → `null`, which restores as `Int(0)` (or as `None` inside a list).
 
 ---
 
 ## Command-Line Interface
 
-The `endf-tool` binary provides ENDF↔JSON conversion from the command line.
+The `endf_tool` binary converts between ENDF and JSON on the command line. It
+also validates, compares, searches, and edits files; see the
+[CLI reference](cli.md) for all commands and options.
 
 ### Build
 
@@ -407,54 +412,54 @@ cargo build --release --bin endf_tool -p endf
 
 ```bash
 # Human-friendly format (default), pretty-printed
-endf-tool endf2json input.endf output.json --pretty
+endf_tool endf2json input.endf output.json --pretty
 
 # Compact (no indentation)
-endf-tool endf2json input.endf output.json
+endf_tool endf2json input.endf output.json
 
 # Lossless tagged format (preserves Int vs Float distinction)
-endf-tool endf2json input.endf output.json --pretty --lossless
+endf_tool endf2json input.endf output.json --pretty --lossless
 
 # Output to stdout
-endf-tool endf2json input.endf - --pretty
+endf_tool endf2json input.endf - --pretty
 ```
 
 ### JSON → ENDF
 
 ```bash
 # Accepts both human-friendly and lossless JSON formats
-endf-tool json2endf input.json output.endf
+endf_tool json2endf input.json output.endf
 ```
 
 ### Options
 
 | Option | Description |
 |--------|-------------|
-| `--format <fmt>` | Recipe format: `endf6` (default), `endf6-ext`, `jendl`, `pendf`, `errorr` |
-| `--recipes-dir <dir>` | Load custom recipes from directory (overrides `--format`) |
-| `--pretty` | Pretty-print JSON output |
-| `--lossless` | Use tagged JSON format for exact type preservation |
-| `--ignore-mismatches` | Tolerate number/zero/varspec mismatches |
-| `--ignore-send` | Ignore SEND/FEND/MEND/TEND record validation |
-| `--ignore-blank` | Ignore blank lines in input |
-| `--ignore-tpid` | Ignore missing TPID (tape header) record |
+| `--endf-format <fmt>` | Recipe format: `endf6`, `endf6-ext` (default), `jendl`, `pendf`, `errorr` |
+| `--recipes-dir <dir>` | Load custom recipes from directory (overrides `--endf-format`) |
+| `--pretty` | Pretty-print JSON output (`endf2json` only) |
+| `--lossless` | Use tagged JSON format for exact type preservation (`endf2json` only) |
+| `--ignore-mismatches` | Tolerate number/zero/varspec mismatches. Without it, the tool is stricter than the library, which tolerates zero and varspec mismatches by default. |
+| `--ignore-send-records` | Ignore SEND/FEND/MEND/TEND record validation |
+| `--ignore-blank-lines` | Ignore blank lines in input |
+| `--ignore-missing-tpid` | Ignore missing TPID (tape header) record |
 
 ### Examples
 
 ```bash
 # Convert ENDF/B-VIII.1 file to readable JSON
-endf-tool endf2json n-026_Fe_056.endf Fe56.json \
-    --pretty --ignore-mismatches --ignore-send --ignore-tpid
+endf_tool endf2json n-026_Fe_056.endf Fe56.json \
+    --pretty --ignore-mismatches --ignore-send-records --ignore-missing-tpid
 
 # Edit Fe56.json in a text editor, then convert back
-endf-tool json2endf Fe56.json Fe56_modified.endf \
-    --ignore-mismatches --ignore-send --ignore-tpid
+endf_tool json2endf Fe56.json Fe56_modified.endf \
+    --ignore-mismatches --ignore-send-records --ignore-missing-tpid
 
-# Use extended ENDF-6 recipes (more tolerant parsing)
-endf-tool endf2json input.endf output.json --format endf6-ext --pretty
+# Use the recipes for pointwise files from NJOY
+endf_tool endf2json input.pendf output.json --endf-format pendf --pretty
 
 # Use custom recipes
-endf-tool endf2json input.endf output.json --recipes-dir ./my_recipes/ --pretty
+endf_tool endf2json input.endf output.json --recipes-dir ./my_recipes/ --pretty
 ```
 
 ---
@@ -474,7 +479,7 @@ use endf::fortran::*;
 use endf::options::{ReadOpts, WriteOpts};
 
 let v = fortstr_to_f64("1.23456+7", &ReadOpts::default())?;  // 1.23456e7
-let s = f64_to_fortstr(1.23456e7, &WriteOpts::default());     // " 1.23456+7"
+let s = f64_to_fortstr(1.23456e7, &WriteOpts::default());     // " 1.234560+7"
 let n = read_fort_int("  42")?;                                 // 42
 ```
 
@@ -591,9 +596,10 @@ let parser = EndfParser::builder()
 ## Compiled Parser (`endf-compiled`)
 
 The `endf-compiled` crate provides statically generated parse and write
-functions for all ENDF-6 recipes. Instead of interpreting the recipe AST at
+functions for all recipes of the `endf6` format. Instead of interpreting the recipe AST at
 runtime, the recipe-to-Rust compiler translates each recipe into a dedicated
-Rust function at build time, eliminating interpreter dispatch overhead.
+Rust function ahead of time, eliminating interpreter dispatch overhead. The
+generated source is part of the repository.
 
 The generated code has feature parity with the interpreter: it emits the same
 record-consistency validation (`InconsistentVar`, `Number`/`DesiredNumber`
@@ -607,7 +613,7 @@ honours the same options, including `array_type`, `strict_datatypes`, and
 |----------|-------------|
 | Parse many files quickly | **Compiled** — bypasses interpreter overhead |
 | Optimization loops (parse → modify → write → repeat) | **Compiled** — fast read and write |
-| Custom recipes or runtime recipe loading | **Interpreter** — compiled only supports built-in recipes |
+| Custom recipes or runtime recipe loading | **Interpreter** — compiled only supports the built-in `endf6` recipes |
 | Write-only (no parsing) | Either — both produce identical output |
 
 ### Reading with the Compiled Parser
@@ -637,10 +643,12 @@ let section_map = split_sections(&lines, &read_opts)?;
 // Parse each section with the compiled parser
 for (mf, mt_map) in &section_map {
     for (mt, section_lines) in mt_map {
-        let data = endf_compiled::parse_section(
-            *mf, *mt, section_lines, &read_opts, &parse_opts
-        )?;
-        // data is an EndfValue::Dict, same structure as the interpreter
+        match endf_compiled::parse_section(*mf, *mt, section_lines, &read_opts, &parse_opts) {
+            // data is an EndfValue::Dict, same structure as the interpreter
+            Ok(data) => println!("MF{}/MT{}: ZA = {:?}", mf, mt, data.get("ZA")),
+            // e.g. MF26 and MF28, whose recipes are not implemented
+            Err(e) => println!("MF{}/MT{} not parsed: {}", mf, mt, e),
+        }
     }
 }
 ```
@@ -658,7 +666,8 @@ let lines: Vec<String> = endf_compiled::write_section(
     3, 1, &data, &write_opts
 )?;
 
-// lines contains the ENDF-formatted text (one string per line, without SEND)
+// lines contains the ENDF-formatted text (one string per line, without
+// line numbers and SEND)
 ```
 
 The `write_section` function takes:
@@ -667,17 +676,17 @@ The `write_section` function takes:
 - `data: &EndfValue` — the section dictionary (as returned by `parse_section`)
 - `write_opts: &WriteOpts` — formatting options
 
-It returns `Vec<String>` — one entry per ENDF line, without the SEND record.
-The caller is responsible for appending SEND/FEND/MEND/TEND records when
-assembling a complete file.
+It returns `Vec<String>` — one entry per ENDF line, without line numbers and
+without the SEND record. When assembling a complete file, the caller adds line
+numbers with `endf::sections::add_linenumbers` and appends the
+SEND/FEND/MEND/TEND records.
 
 ### Roundtrip Example
 
 ```rust
-use endf::sections::split_sections;
+use endf::sections::{add_linenumbers, split_sections};
 use endf::records;
 use endf::options::{ReadOpts, ParseOpts, WriteOpts};
-use endf::value::{EndfKey, EndfValue};
 
 let read_opts = ReadOpts {
     ignore_send_records: true,
@@ -701,26 +710,35 @@ let mut mat = 0i32;
 
 for (mf, mt_map) in &sections {
     for (mt, section_lines) in mt_map {
-        // Read with compiled parser
-        let data = endf_compiled::parse_section(
-            *mf, *mt, section_lines, &read_opts, &parse_opts
-        )?;
+        // Read with compiled parser; keep sections it cannot parse unchanged
+        match endf_compiled::parse_section(*mf, *mt, section_lines, &read_opts, &parse_opts) {
+            Ok(data) => {
+                // Modify data here if needed...
 
-        // Extract MAT for control records
-        if let Some(m) = data.get("MAT").and_then(|v| v.as_int()) {
-            mat = m as i32;
+                // Extract MAT for control records; MF0 holds the tape number
+                if *mf != 0 {
+                    if let Some(m) = data.get("MAT").and_then(|v| v.as_int()) {
+                        mat = m as i32;
+                    }
+                }
+
+                // Write back with compiled parser
+                let mut written = endf_compiled::write_section(*mf, *mt, &data, &write_opts)?;
+                if *mf != 0 {
+                    add_linenumbers(&mut written, *mf, &write_opts);
+                }
+                output_lines.extend(written);
+            }
+            Err(_) => output_lines.extend(section_lines.iter().cloned()),
         }
-
-        // Modify data here if needed...
-
-        // Write back with compiled parser
-        let written = endf_compiled::write_section(
-            *mf, *mt, &data, &write_opts
-        )?;
-        output_lines.extend(written);
-        output_lines.push(records::write_send(mat, *mf, &write_opts));
+        if *mf != 0 {
+            output_lines.push(records::write_send(mat, *mf, &write_opts));
+        }
     }
-    output_lines.push(records::write_fend(mat, &write_opts));
+    // The tape header (MF0) has no SEND and FEND records
+    if *mf != 0 {
+        output_lines.push(records::write_fend(mat, &write_opts));
+    }
 }
 output_lines.push(records::write_mend(&write_opts));
 output_lines.push(records::write_tend(&write_opts));
@@ -748,18 +766,15 @@ The compiled parser produces the same `EndfValue` data structure as the
 interpreter. Data parsed by the compiled parser can be written by the
 interpreter and vice versa.
 
-**Interpreter read vs Compiled read** has been validated across all 14
-ENDF/B-VIII.1 sublibraries (n, p, g, photo, e, decay, nfpy, sfpy, tsl, std,
-d, t, he3, he4 — 4,666 files): **58,077 / 58,077 sections match, 0 differing.**
-The only sections not compared are MF26 (electro-atomic), whose recipe is
-deliberately unimplemented (`stop`) and therefore parsed as raw text by both
-backends.
+**Interpreter read vs Compiled read** has been compared for all 15 ENDF/B-VIII.1
+sublibraries (5,135 files) with the `verify_equivalence` binary: **all 120,224
+compared sections match.** The only sections not compared are the 1,912 sections
+of MF26 (electro-atomic) and 100 of MF28 (atomic relaxation), whose recipes are
+not implemented and which are kept as raw text.
 
-Write-roundtrip equivalence has been validated on the ENDF/B-VIII.1 neutron
-sublibrary:
-
-- **Compiled read → Compiled write → Compiled re-read**: all sections match
-- **Compiled read → Compiled write → Interpreter read**: all sections match
+**Compiled read → Compiled write → Interpreter read** has been compared on the
+neutron sublibrary (558 files, 96,367 sections). All sections match, apart from
+the rounding of numbers to 11-character fields.
 
 ### Write Mode Details
 
